@@ -73,6 +73,8 @@ function createDomain({ db, config, outbox, billing, adapters, valkey = null, no
     ctx.sounds = createSounds(ctx);
     ctx.goals = createGoals(ctx);
     ctx.overlays = createOverlays(ctx);
+    // One currency (D13): Vibes read at Billing's scale (server/vibes-scale.js).
+    ctx.vibes = ctx.vibes || require('../vibes-scale').createVibesScale({ billing: ctx.billing, now: ctx.now, log: ctx.log });
     ctx.interactions = createInteractions(ctx);
     ctx.effects = createEffects(ctx);
     ctx.moderation = createModeration(ctx);

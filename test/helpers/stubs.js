@@ -213,6 +213,8 @@ async function startBilling(network) {
     const server = http.createServer(async (req, res) => {
         const raw = await readBody(req);
         if (req.url === '/api/health') return send(res, state.down ? 503 : 200, state.down ? { code: 'billing.unavailable' } : { ok: true, service: 'billing' });
+        // Public rates: the Vibes scale (one currency, D13: 2 at par); a test sets state.vibesScale.
+        if (req.method === 'GET' && req.url === '/api/v1/rates') return send(res, state.down ? 503 : 200, { currency: 'vibes-bits', bits_per_usd: 100, vibes_scale: state.vibesScale || 0 });
         const body = raw ? JSON.parse(raw) : {};
         calls.push({ method: req.method, url: req.url, body, key: req.headers['idempotency-key'] || null, assertion: req.headers['x-ov-subject-assertion'] || null });
         if (state.down) return send(res, 503, { code: 'billing.unavailable' });
