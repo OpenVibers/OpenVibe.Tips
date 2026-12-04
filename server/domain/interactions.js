@@ -113,7 +113,7 @@ function createInteractions(ctx) {
         const amount = positiveInt(input.amount, 'amount', config.limits.maxBits);
         const message = text(input.message, 'message', config.limits.messageChars);
         const request = {};
-        const min = (n, what) => { if (amount < n) fail(422, 'tips.amount_too_small', `the minimum for ${what} is ${n} Vibes`); };
+        const min = (n, what) => { if (amount < n) fail(422, 'tips.amount_too_small', `the minimum for ${what} is ${ctx.vibes ? ctx.vibes.text(n) : n} Vibes`); };
         min(profile.min_amount, 'a tip');
         if (kind === 'paid_message') {
             min(profile.paid_message_min, 'a paid message');

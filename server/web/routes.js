@@ -56,7 +56,10 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
     const r = asyncRouter(express.Router());
     const { profiles, goals, interactions, overlays, moderation, sounds, db } = domain;
     const withViewer = viewerMiddleware(userAuth);
-    const form = express.urlencoded({ extended: false, limit: '32kb' });
+    // One currency (D13): an HTML form's Vibes are typed at Billing's scale (5.00 at par) and become units here.
+    const form = [express.urlencoded({ extended: false, limit: '32kb' }), (req, _res, next) => { domain.vibes.fromForm(req.body); next(); }];
+    pages.useVibes(domain.vibes);
+    r.use(async (_req, _res, next) => { await domain.vibes.fresh(); next(); });
     const secret = config.formSecret || crypto.randomBytes(32).toString('hex');
 
     // Every page here is rendered for one viewer: the footer shows who is signed in, and a member's

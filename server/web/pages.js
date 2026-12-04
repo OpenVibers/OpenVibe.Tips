@@ -14,6 +14,9 @@ const supportLinks = require('../domain/support-links');
 const { pickBlock, foldBlock } = require('../render/short');
 
 const n = (v) => Number(v || 0).toLocaleString('en-US');
+// One currency (D13): Vibes amounts at Billing's scale (server/vibes-scale.js, set by web/routes.js); whole units until then.
+let V = { text: n, input: (v) => String(Math.round(Number(v) || 0)), step: '1' };
+function useVibes(v) { if (v) V = v; }
 const when = (s) => (s ? esc(String(s).replace('T', ' ').slice(0, 16)) + ' UTC' : '');
 // The house date (the format every OpenVibe page shows a date in): a day, never a timestamp.
 const fmtDate = (s) => {
@@ -43,12 +46,12 @@ function goalCard(g) {
     const amounts = g.current_amount != null;
     const bar = amounts ? `aria-valuemin="0" aria-valuemax="${g.target_amount}" aria-valuenow="${g.current_amount}"` : `aria-valuemin="0" aria-valuemax="100" aria-valuenow="${g.percent}"`;
     const supporters = Array.isArray(g.supporters) && g.supporters.length
-        ? `<ul class="supporters">${g.supporters.map((x) => `<li>${esc(x.name)}${x.amount != null ? ` <small>${n(x.amount)} Vibes</small>` : ''}</li>`).join('')}</ul>` : '';
+        ? `<ul class="supporters">${g.supporters.map((x) => `<li>${esc(x.name)}${x.amount != null ? ` <small>${V.text(x.amount)} Vibes</small>` : ''}</li>`).join('')}</ul>` : '';
     return `<article class="goal${g.reached ? ' reached' : ''}">
   <h3>${esc(g.title)}</h3>
   ${g.description ? `<p>${esc(g.description)}</p>` : ''}
   <div class="bar" role="progressbar" ${bar}><span style="width:${g.percent}%"></span></div>
-  <p class="meta">${amounts ? `${n(g.current_amount)} of ${n(g.target_amount)} Vibes · ` : ''}${g.percent}%${g.reached ? ' · reached' : ''}${g.status === 'closed' ? ' · closed' : ''}</p>
+  <p class="meta">${amounts ? `${V.text(g.current_amount)} of ${V.text(g.target_amount)} Vibes · ` : ''}${g.percent}%${g.reached ? ' · reached' : ''}${g.status === 'closed' ? ' · closed' : ''}</p>
   ${supporters}
 </article>`;
 }
@@ -65,7 +68,7 @@ const vibes = (n) => `${n} ${n === 1 ? 'Vibe' : 'Vibes'}`;
 
 /** Questions people ask, answered from how Tips works (also the home's FAQPage JSON-LD). */
 const HOME_FAQ = Object.freeze([
-    { q: 'What are Vibes?', a: 'Vibes are OpenVibe\'s credits for supporting creators. Your balance is kept by OpenVibe.Billing, and the same Vibes work for tips here and on OpenVibe.Live.' },
+    { q: 'What are Vibes?', a: 'Vibes are OpenVibe\'s money for supporting creators (from 11 December 2026, 1.00 Vibes is $1.00). Your balance is kept by OpenVibe.Billing, and the same Vibes work for tips here and on OpenVibe.Live.' },
     { q: 'How do I pay?', a: 'From your Vibes balance, or through a checkout on the creator\'s page. OpenVibe.Billing handles every payment, and your receipt at openvibe.tips/receipts shows when it settled and when your message was delivered.' },
     { q: 'Can I stay anonymous?', a: 'Yes. For each tip you can show your name as "Anonymous" to everyone but yourself, hide the amount from the public, or keep a tip\'s message for the creator only.' },
     { q: 'Can creators on Twitch, YouTube or Kick use it?', a: 'Yes. The alerts and goal bar are web pages a creator adds to OBS or Streamlabs as a browser source, so they show on any stream. Paid messages also appear in the creator\'s OpenVibe chat.' },
@@ -101,8 +104,8 @@ const HOME_PANE_IDS = ['send', 'for-creators', 'services', 'how', 'costs'];
 function tipScene() {
     return `<figure class="tp-scene" aria-label="An example: a tip arriving on a creator's stream">
 <div class="tp-scene-stream"><span class="tp-scene-live">Live</span>
-<div class="tp-scene-alert"><span class="tp-scene-av" aria-hidden="true">M</span><span class="tp-scene-say"><b>maru tipped 500 Vibes</b><small>“play that song again!”</small></span></div></div>
-<div class="tp-scene-goal"><p><b>Goal: a new microphone</b><span>3,100 of 5,000 Vibes</span></p><div class="tp-scene-bar" role="img" aria-label="62 percent of the goal"><i></i></div></div>
+<div class="tp-scene-alert"><span class="tp-scene-av" aria-hidden="true">M</span><span class="tp-scene-say"><b>maru tipped ${V.text(500)} Vibes</b><small>“play that song again!”</small></span></div></div>
+<div class="tp-scene-goal"><p><b>Goal: a new microphone</b><span>${V.text(3100)} of ${V.text(5000)} Vibes</span></p><div class="tp-scene-bar" role="img" aria-label="62 percent of the goal"><i></i></div></div>
 <figcaption>An example: the alert and the goal a creator's stream shows.</figcaption></figure>`;
 }
 
@@ -196,9 +199,9 @@ function tipForm({ profile, goals, viewer, csrf, idem, values = {}, providers, e
   ${errorBox(error)}
   ${hidden({ csrf: csrf || '', idem })}
   <fieldset class="kinds"><legend>What to send</legend>
-    ${kinds.map(([k, label, min]) => `<label><input type="radio" name="kind" value="${k}"${k === kind ? ' checked' : ''}> ${esc(label)} <small>from ${n(min)} Vibes</small></label>`).join('\n    ')}
+    ${kinds.map(([k, label, min]) => `<label><input type="radio" name="kind" value="${k}"${k === kind ? ' checked' : ''}> ${esc(label)} <small>from ${V.text(min)} Vibes</small></label>`).join('\n    ')}
   </fieldset>
-  <label>Amount (Vibes) <input type="number" name="amount" min="1" max="10000000" step="1" required value="${esc(values.amount || '')}" inputmode="numeric"></label>
+  <label>Amount (Vibes) <input type="number" name="amount" min="${V.step}" max="10000000" step="${V.step}" required value="${values.amount ? esc(V.input(values.amount)) : ''}" inputmode="decimal"></label>
   <label>Message <small>(optional for a tip, up to 300 characters)</small><textarea name="message" maxlength="300" rows="3">${esc(values.message || '')}</textarea></label>
   ${profile.tts_enabled ? `<div class="when-tts"><label>Text to read out <small>(up to ${profile.tts_max_chars} characters; the message is used when empty)</small><textarea name="tts_text" maxlength="${profile.tts_max_chars}" rows="2">${esc(values.tts_text || '')}</textarea></label>
   <label>Voice <select name="tts_voice">${VOICES.map((v) => `<option${v === (values.tts_voice || profile.tts_voice) ? ' selected' : ''}>${v}</option>`).join('')}</select></label></div>` : ''}
@@ -322,10 +325,10 @@ ${goals.length ? goals.map(goalCard).join('') : kit.empty({ icon: 'flag', title:
 function supportersPage({ profile, leaderboard, recent }) {
     const page = profile.page;
     const board = leaderboard.length
-        ? `<ol class="leaderboard">${leaderboard.map((r) => `<li><span>${esc(r.name)}</span>${r.total != null ? ` <small>${n(r.total)} Vibes</small>` : ''}</li>`).join('')}</ol>`
+        ? `<ol class="leaderboard">${leaderboard.map((r) => `<li><span>${esc(r.name)}</span>${r.total != null ? ` <small>${V.text(r.total)} Vibes</small>` : ''}</li>`).join('')}</ol>`
         : '<p>No supporters to show yet.</p>';
     const wall = recent && recent.length
-        ? `<section><h2>Recent messages</h2><ul class="wall">${recent.map((v) => `<li><b>${esc(v.supporter_name)}</b>${v.amount != null ? ` <small>${n(v.amount)} Vibes</small>` : ''}<p>${esc(v.message)}</p><small>${when(v.at)}</small></li>`).join('')}</ul></section>` : '';
+        ? `<section><h2>Recent messages</h2><ul class="wall">${recent.map((v) => `<li><b>${esc(v.supporter_name)}</b>${v.amount != null ? ` <small>${V.text(v.amount)} Vibes</small>` : ''}<p>${esc(v.message)}</p><small>${when(v.at)}</small></li>`).join('')}</ul></section>` : '';
     return `<h1>${esc(profile.display_name)} — supporters</h1>
 <p><a href="/@${esc(profile.handle)}">Back to ${esc(profile.display_name)}</a></p>
 <section><h2>Top supporters</h2>${board}</section>
@@ -378,7 +381,7 @@ ${cancelled && i.payment.state === 'pending' ? '<p class="notice">Checkout was c
   <dt>What</dt><dd>${esc(KIND_LABEL[i.kind])}${i.test ? ' (simulation, not charged, not counted)' : ''}</dd>
   ${privacyLine(i.privacy) ? `<dt>Privacy</dt><dd>${privacyLine(i.privacy)}</dd>` : ''}
   ${i.moderation && i.moderation.state !== 'visible' ? `<dt>Moderation</dt><dd>${esc(MOD_LABEL[i.moderation.state])} by the creator's moderation; the payment is not affected</dd>` : ''}
-  <dt>Amount</dt><dd>${n(i.amount)} Vibes</dd>
+  <dt>Amount</dt><dd>${V.text(i.amount)} Vibes</dd>
   ${i.message ? `<dt>Message</dt><dd>${esc(i.message)}</dd>` : ''}
   ${i.tts ? `<dt>Read out</dt><dd>${esc(i.tts.text)} <small>(${esc(i.tts.voice)})</small></dd>` : ''}
   ${i.media ? `<dt>Media</dt><dd>${esc(i.media.url)}</dd>` : ''}
@@ -430,8 +433,8 @@ function dashboard({ profile, goals, tokens, configs, totals, recent, deliveries
 ${flash ? `<p class="notice">${esc(flash)}</p>` : ''}${errorBox(error)}
 <section class="grid">
   <div class="card"><h2>Totals</h2>
-    <p class="big">${n(totals.settled_via_billing)} <small>Vibes settled through Billing</small></p>
-    <p>${n(totals.external)} Vibes-equivalent tipped on your own PowerChat · ${n(totals.interactions)} tips · ${n(totals.pending)} pending</p>
+    <p class="big">${V.text(totals.settled_via_billing)} <small>Vibes settled through Billing</small></p>
+    <p>${V.text(totals.external)} Vibes-equivalent tipped on your own PowerChat · ${n(totals.interactions)} tips · ${n(totals.pending)} pending</p>
     <p class="fine">Simulations (${n(totals.simulations)}) are never counted. OpenVibe.Billing keeps your Vibes: your balance and cash-outs are in <a href="https://openvibe.live/#vibes">your Vibes</a>.</p>
   </div>
   <div class="card"><h2>Your page</h2>
@@ -440,17 +443,17 @@ ${flash ? `<p class="notice">${esc(flash)}</p>` : ''}${errorBox(error)}
       <label><input type="checkbox" name="page_enabled" value="1"${f('page_enabled')}> Public page on (search engines may index it)</label>
       <label><input type="checkbox" name="accepting" value="1"${f('accepting')}> Accepting tips</label>
       <label>Headline <input type="text" name="headline" maxlength="280" value="${esc(p.headline || '')}"></label>
-      <label>Minimum tip <input type="number" name="min_amount" min="1" value="${p.min_amount}"></label>
-      <label>Minimum paid message <input type="number" name="paid_message_min" min="1" value="${p.paid_message_min}"></label>
+      <label>Minimum tip <input type="number" name="min_amount" min="${V.step}" step="${V.step}" value="${V.input(p.min_amount)}"></label>
+      <label>Minimum paid message <input type="number" name="paid_message_min" min="${V.step}" step="${V.step}" value="${V.input(p.paid_message_min)}"></label>
       <label><input type="checkbox" name="tts_enabled" value="1"${f('tts_enabled')}> Text-to-speech</label>
-      <label>Minimum for text-to-speech <input type="number" name="tts_min_amount" min="1" value="${p.tts_min_amount}"></label>
+      <label>Minimum for text-to-speech <input type="number" name="tts_min_amount" min="${V.step}" step="${V.step}" value="${V.input(p.tts_min_amount)}"></label>
       <label>Text-to-speech length <input type="number" name="tts_max_chars" min="20" max="1200" value="${p.tts_max_chars}"></label>
       <label>Default voice <select name="tts_voice">${VOICES.map((v) => `<option${v === p.tts_voice ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
       <label><input type="checkbox" name="media_requests_enabled" value="1"${f('media_requests_enabled')}> Media requests</label>
-      <label>Minimum media request <input type="number" name="media_request_min" min="1" value="${p.media_request_min}"></label>
+      <label>Minimum media request <input type="number" name="media_request_min" min="${V.step}" step="${V.step}" value="${V.input(p.media_request_min)}"></label>
       <label>Longest media (seconds) <input type="number" name="media_max_seconds" min="10" max="10800" value="${p.media_max_seconds}"></label>
       <label><input type="checkbox" name="sounds_enabled" value="1"${f('sounds_enabled')}> Paid sounds <small>(your sounds, below, played by your overlay)</small></label>
-      <label>Minimum for a sound <input type="number" name="sound_min" min="1" value="${p.sound_min}"></label>
+      <label>Minimum for a sound <input type="number" name="sound_min" min="${V.step}" step="${V.step}" value="${V.input(p.sound_min)}"></label>
       <fieldset><legend>Public pages</legend>
         <label><input type="checkbox" name="page_goal_amounts" value="1"${p.page.goal_amounts ? ' checked' : ''}> Goals show their amounts <small>(off: the percentage only)</small></label>
         <label><input type="checkbox" name="page_goal_supporters" value="1"${p.page.goal_supporters ? ' checked' : ''}> Goals list their latest supporters</label>
@@ -469,13 +472,13 @@ ${soundsCard({ profile: p, sounds, csrf, idem })}
 ${supportLinksCard({ profile: p, csrf, idem })}
 <section class="card"><h2>Goals</h2>
   ${goals.length ? goals.map((g) => `${goalCard(g)}${g.status === 'active' ? `<form class="inline" method="post" action="/dashboard/goals/${esc(g.id)}">${hidden({ csrf, idem: `${idem}-g-${g.id}`, revision: g.revision })}
-    <label>Title <input name="title" maxlength="120" value="${esc(g.title)}"></label><label>Target <input type="number" name="target_amount" min="1" value="${g.target_amount}"></label>
+    <label>Title <input name="title" maxlength="120" value="${esc(g.title)}"></label><label>Target <input type="number" name="target_amount" min="${V.step}" step="${V.step}" value="${V.input(g.target_amount)}"></label>
     <button class="btn ghost" type="submit">Update</button></form>
     <form class="inline" method="post" action="/dashboard/goals/${esc(g.id)}/close">${hidden({ csrf, idem: `${idem}-c-${g.id}` })}<button class="btn ghost" type="submit">Close goal</button></form>` : ''}`).join('') : '<p>No goals yet.</p>'}
   <form method="post" action="/dashboard/goals">${hidden({ csrf, idem: `${idem}-ng` })}
     <h3>New goal</h3>
     <label>Title <input name="title" maxlength="120" required></label>
-    <label>Target (Vibes) <input type="number" name="target_amount" min="1" required></label>
+    <label>Target (Vibes) <input type="number" name="target_amount" min="${V.step}" step="${V.step}" required></label>
     <label>Description <input name="description" maxlength="1000"></label>
     <button class="btn" type="submit">Add goal</button>
   </form>
@@ -491,7 +494,7 @@ ${supportLinksCard({ profile: p, csrf, idem })}
   </form>
   ${alertCfg ? `<form method="post" action="/dashboard/overlay-configs/${esc(alertCfg.id)}">${hidden({ csrf, idem: `${idem}-a`, revision: alertCfg.revision })}
     <h3>Alert settings</h3>
-    <label>Show alerts from <input type="number" name="min_amount" min="1" value="${s.min_amount}"> Vibes</label>
+    <label>Show alerts from <input type="number" name="min_amount" min="${V.step}" step="${V.step}" value="${V.input(s.min_amount)}"> Vibes</label>
     <label>Alert time (ms) <input type="number" name="duration_ms" min="1000" max="60000" value="${s.duration_ms}"></label>
     <label><input type="checkbox" name="show_message" value="1"${s.show_message ? ' checked' : ''}> Show the message</label>
     <label><input type="checkbox" name="speak_message" value="1"${s.speak_message ? ' checked' : ''}> Read text-to-speech requests in the overlay (browser voice)</label>
@@ -506,7 +509,7 @@ ${moderationCard({ p, csrf, idem, mod })}
   <p>Runs the whole path — overlay alert, goal widget, delivery — marked as a simulation. Nothing is charged and nothing is counted. ${chatAdapter === 'none' ? '' : 'Chat delivery of simulations stays inside Tips.'}</p>
   <form method="post" action="/dashboard/simulate">${hidden({ csrf, idem: `${idem}-s` })}
     <label>Kind <select name="kind"><option value="tip">Tip</option><option value="paid_message">Paid message</option>${p.tts_enabled ? '<option value="tts">Text-to-speech</option>' : ''}${p.media_requests_enabled ? '<option value="media_request">Media request</option>' : ''}${p.sounds_enabled && sounds.length ? '<option value="sound">Sound</option>' : ''}</select></label>
-    <label>Amount <input type="number" name="amount" min="1" value="${Math.max(p.min_amount, p.paid_message_min, 100)}"></label>
+    <label>Amount <input type="number" name="amount" min="${V.step}" step="${V.step}" value="${V.input(Math.max(p.min_amount, p.paid_message_min, 100))}"></label>
     <label>Name <input name="supporter_name" value="Test supporter" maxlength="80"></label>
     <label>Message <input name="message" value="This is a test alert" maxlength="300"></label>
     <label class="when-media">Media link (for a media request) <input type="url" name="media_url" placeholder="https://www.youtube.com/watch?v=…"></label>
@@ -554,7 +557,7 @@ function moderatePage({ profile, rows, state, next, csrf, idem, flash, error, is
         const act = r.moderation.state === 'visible' ? 'hide' : 'restore';
         const btn = r.moderation.state === 'held' ? 'Show it now' : act === 'hide' ? 'Hide' : 'Show again';
         return `<li class="mod-item ${esc(r.moderation.state)}${r.test ? ' test' : ''}">
-  <div><b>${esc(r.supporter_name)}</b> · ${esc(KIND_LABEL[r.kind])}${r.amount != null ? ` · ${n(r.amount)} Vibes` : ''} · <small>${when(r.created_at)}${r.test ? ' · simulation' : ''}${r.payment_state === 'pending' ? ' · payment pending' : ''}</small>
+  <div><b>${esc(r.supporter_name)}</b> · ${esc(KIND_LABEL[r.kind])}${r.amount != null ? ` · ${V.text(r.amount)} Vibes` : ''} · <small>${when(r.created_at)}${r.test ? ' · simulation' : ''}${r.payment_state === 'pending' ? ' · payment pending' : ''}</small>
     <span class="pill">${esc(MOD_LABEL[r.moderation.state])}${r.moderation.filtered ? ' · filtered' : ''}</span></div>
   ${what || '<p class="msg"><small>No message.</small></p>'}
   <form class="inline" method="post" action="/moderate/${esc(profile.handle)}/${esc(r.id)}/${act}">${hidden({ csrf, idem: `${idem}-${r.id}` })}
@@ -613,4 +616,5 @@ function errorPage({ status, title, message }) {
 }
 
 module.exports = {
+    useVibes,
     HOME_PANE_IDS, NEW_PAGE_MINIMUMS, HOME_FAQ, SUPPORT_SERVICES, home, creatorPage, goalsPage, supportersPage, receiptsPage, erasePage, receiptPage, dashboard, moderatePage, startPage, invitePage, inviteCreated, tokenCreated, errorPage, tipForm };

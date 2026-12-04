@@ -39,7 +39,7 @@ function createEffects(ctx) {
         const req = i.request || {};
         const pv = publicView(i, { filter: profile ? profile.filter : null });
         const name = pv.supporter_name;
-        const amount = pv.amount != null ? `${pv.amount.toLocaleString('en-US')} Vibes` : null;
+        const amount = pv.amount != null ? `${ctx.vibes ? ctx.vibes.text(pv.amount) : pv.amount.toLocaleString('en-US')} Vibes` : null;
         const msg = pv.message ? `: ${pv.message}` : '';
         const job = {
             delivery_id: `${i.id}:${effect.effect}`,
