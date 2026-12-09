@@ -16,6 +16,14 @@ const { pickBlock, foldBlock } = require('../render/short');
 const n = (v) => Number(v || 0).toLocaleString('en-US');
 // One currency (D13): Vibes amounts at Billing's scale (server/vibes-scale.js, set by web/routes.js); whole units until then.
 let V = { text: n, input: (v) => String(Math.round(Number(v) || 0)), step: '1' };
+/** The checkout's price line (12-08): what Billing charges for these Vibes, the card fee named; empty until known. */
+function checkoutQuote(v, units) {
+    const q = v && typeof v.quote === 'function' ? v.quote(units) : null;
+    if (!q) return '';
+    if (q.below_min) return esc(`Checkout starts at ${v.text(q.min_bits)} Vibes.`);
+    const usd = (c) => `$${(c / 100).toFixed(2)}`;
+    return esc(`Checkout: ${usd(q.total_cents)}${q.fee_cents ? ` (${usd(q.cents)} + ${usd(q.fee_cents)} card fee)` : ''}`);
+}
 function useVibes(v) { if (v) V = v; }
 const when = (s) => (s ? esc(String(s).replace('T', ' ').slice(0, 16)) + ' UTC' : '');
 // The house date (the format every OpenVibe page shows a date in): a day, never a timestamp.
@@ -212,7 +220,8 @@ function tipForm({ profile, goals, viewer, csrf, idem, values = {}, providers, e
   ${active.length ? `<label>Count toward <select name="goal_id">${active.length > 1 ? '<option value="">No goal</option>' : ''}${active.map((g) => `<option value="${esc(g.id)}"${values.goal_id === g.id ? ' selected' : ''}>${esc(g.title)}</option>`).join('')}</select></label>` : ''}
   <fieldset class="pay"><legend>Pay with</legend>
     <label><input type="radio" name="pay_with" value="credit"${values.pay_with !== 'checkout' ? ' checked' : ''}> My Vibes balance</label>
-    ${providers.length ? `<label><input type="radio" name="pay_with" value="checkout"${values.pay_with === 'checkout' ? ' checked' : ''}> Checkout (${providers.map(esc).join(', ')}) <small>buys exactly these Vibes and gives them</small></label>` : ''}
+    ${providers.length ? `<label><input type="radio" name="pay_with" value="checkout"${values.pay_with === 'checkout' ? ' checked' : ''}> Checkout (${providers.map(esc).join(', ')}) <small>buys exactly these Vibes and gives them</small></label>
+    <p class="pay-quote" data-pay-quote data-prices="${esc(JSON.stringify(V.prices || null))}" data-scale="${V.scale === 2 ? 2 : 0}" aria-live="polite">${checkoutQuote(V, values.amount)}</p>` : ''}
   </fieldset>
   <label>Show my name as <input type="text" name="supporter_name" maxlength="80" value="${esc(values.supporter_name || (viewer ? viewer.name || viewer.username || '' : ''))}"></label>
   <fieldset class="privacy"><legend>Privacy</legend>

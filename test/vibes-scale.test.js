@@ -55,6 +55,19 @@ const { createVibesScale } = require('../server/vibes-scale');
         void alex;
     });
 
+    await check('the checkout price before Send, as Billing charges it (12-08 walk: no dollar price was shown)', async () => {
+        const v = createVibesScale({ billing: { rates: async () => ({ vibes_scale: 0, min_purchase_bits: 100,
+            price_tiers: [{ min: 0, usd_per_bit: 0.015 }, { min: 500, usd_per_bit: 0.014 }], processing_fee: { pct: 2.9, cents: 30 } }) }, log: { warn() {} } });
+        await v.fresh();
+        assert.deepStrictEqual(v.quote(100), { cents: 150, fee_cents: 34, total_cents: 184 }, '100 at 1.5¢ + 2.9 % + 30¢');
+        assert.deepStrictEqual(v.quote(500), { cents: 700, fee_cents: 50, total_cents: 750 }, 'the 500 tier');
+        assert.deepStrictEqual(v.quote(50), { below_min: true, min_bits: 100 }, 'below the checkout minimum');
+        assert.strictEqual(v.quote(0), null);
+        assert.strictEqual(v.prices.tiers.length, 2, 'the list goes to the page for the live price');
+        const js = require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'js', 'tips.js'), 'utf8');
+        assert.ok(js.includes("form.querySelector('[data-pay-quote]')") && js.includes("quote.textContent = 'Checkout: '"), 'the page updates it as the amount changes, as text');
+    });
+
     await check('the API stays in units', async () => {
         const g = await t.call('POST', '/api/v1/goals', { user: alex, body: { title: 'New synth', target_amount: 5000 } });
         assert.ok(g.status === 201 || g.status === 200, JSON.stringify(g.body || g.json || g.text).slice(0, 200));
