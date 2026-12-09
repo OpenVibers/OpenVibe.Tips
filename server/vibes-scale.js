@@ -18,6 +18,7 @@ const FIELDS = ['amount', 'min_amount', 'paid_message_min', 'tts_min_amount', 'm
 
 function createVibesScale({ billing = null, now = Date.now, log = console } = {}) {
     let scale = 0;
+    let prices = null;
     let at = -Infinity;
     let asking = null;
     async function fresh() {
@@ -27,6 +28,14 @@ function createVibesScale({ billing = null, now = Date.now, log = console } = {}
                 try {
                     const r = await billing.rates();
                     if (r && (r.vibes_scale === 0 || r.vibes_scale === 2)) scale = r.vibes_scale;
+                    // The price list a checkout is charged by (12-08: the form showed no dollar price before Send).
+                    if (r && Array.isArray(r.price_tiers) && r.price_tiers.length) {
+                        prices = {
+                            tiers: r.price_tiers.map((t) => ({ min: Number(t.min) || 0, usd_per_bit: Number(t.usd_per_bit) })),
+                            fee: { pct: Number(r.processing_fee && r.processing_fee.pct) || 0, cents: Number(r.processing_fee && r.processing_fee.cents) || 0 },
+                            min_bits: Number(r.min_purchase_bits) || 0,
+                        };
+                    }
                 } catch (err) {
                     if (log && log.warn) log.warn(`[tips] the Vibes scale from Billing: ${err.message}`);
                 } finally {
@@ -55,6 +64,19 @@ function createVibesScale({ billing = null, now = Date.now, log = console } = {}
             if (!/^\d+(\.\d+)?$/.test(s)) return null;
             return scale === 2 ? Math.round(Number(s) * 100) : Math.round(Number(s));
         },
+        /** What a checkout of `units` costs, as Billing prices it: the tier's price plus the card fee (Billing's rates.js). */
+        quote(units) {
+            const bits = Math.round(Number(units) || 0);
+            if (!prices || !(bits > 0)) return null;
+            if (bits < prices.min_bits) return { below_min: true, min_bits: prices.min_bits };
+            const tiers = [...prices.tiers].sort((a, b) => b.min - a.min);
+            const tier = tiers.find((t) => bits >= t.min) || tiers[tiers.length - 1];
+            const cents = Math.round(bits * tier.usd_per_bit * 100);
+            const fee = cents > 0 && (prices.fee.pct > 0 || prices.fee.cents > 0) ? Math.round((cents * prices.fee.pct) / 100 + prices.fee.cents) : 0;
+            return { cents, fee_cents: fee, total_cents: cents + fee };
+        },
+        /** The same list for the page's script, so the price follows what is typed. */
+        get prices() { return prices; },
         fromForm(body) {
             if (scale !== 2 || !body) return body;
             for (const f of FIELDS) {
