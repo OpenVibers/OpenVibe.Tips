@@ -146,12 +146,19 @@ function createSessionRoutes(config, userAuth, { fetchImpl = globalThis.fetch, l
             if (silent || error === 'login_required') return res.redirect(withParam(next, 'sso', 'none'));
             return res.redirect(withParam('/', 'auth_error', String(error)));
         }
-        if (!code) return res.status(400).type('text/plain').send('Missing authorization code');
+        // A sign-in that cannot finish says what happened and offers a fresh start (UI note #163, 12-08: two sign-ins
+        // open at once left a bare white "state mismatch" line with nowhere to go).
+        const again = (status, title, text) => res.status(status).type('html').send(failurePage({
+            siteName: SITE_NAME, title, text,
+            retryHref: `/auth/login?next=${encodeURIComponent(next)}`,
+            backHref: next || '/',
+        }));
+        if (!code) return again(400, 'That sign-in did not finish', 'OpenVibe.Network sent you back without a sign-in. Start it again and it will go through.');
         const expected = req.cookies && req.cookies[STATE_COOKIE];
         const verifier = req.cookies && req.cookies[VERIFIER_COOKIE];
         clearFlow(res);
         if (!verifier || !sameString(state, expected)) {
-            return res.status(400).type('text/plain').send('Sign-in state mismatch — please try signing in again.');
+            return again(400, 'That sign-in was replaced by a newer one', 'Another sign-in started in this browser after this one (another tab, perhaps), so this one cannot finish. Start again here and it will go through.');
         }
         try {
             const data = await sdkSso.tokenGrant({ grant_type: 'authorization_code', redirect_uri: config.oauth.redirectUri, code: String(code), code_verifier: verifier });
@@ -162,14 +169,14 @@ function createSessionRoutes(config, userAuth, { fetchImpl = globalThis.fetch, l
                 log.error(`[Tips] the Network refuses this site's OAuth client (${err.error || err.status}): check OV_OAUTH_CLIENT_ID / OV_OAUTH_CLIENT_SECRET`);
                 return res.status(500).type('html').send(failurePage({
                     siteName: SITE_NAME,
-                    title: 'Sign-in isn\'t working on OpenVibe.Bot right now',
+                    title: `Sign-in isn't working on ${SITE_NAME} right now`,
                     text: 'This is a problem on our side, not with your account, and it has been logged. Please try again a little later.',
                     retryHref: `/auth/login?next=${encodeURIComponent(next)}`,
                     backHref: next || '/',
                 }));
             }
             log.error(`[Tips] code exchange failed: ${err.message}`);
-            return res.status(502).type('text/plain').send('Sign-in failed — could not reach OpenVibe.Network. Please try again.');
+            return again(502, 'Sign-in could not reach OpenVibe.Network', 'Nothing is wrong with your account. Try again in a moment.');
         }
     });
 

@@ -42,6 +42,12 @@ const { boot, check, done } = require('./helpers/app');
         const res = await get('/auth/callback?code=whatever&state=not-the-state', { Cookie: cookieHeader(started) });
         assert.strictEqual(res.status, 400);
         assert.ok(!res.headers.getSetCookie().some((c) => c.startsWith('ov_token=')), 'no session');
+        // UI note #163 (12-08): a page that says what happened and starts the sign-in again, not a bare line.
+        assert.match(res.headers.get('content-type') || '', /^text\/html/);
+        const page = await res.text();
+        assert.ok(page.includes('That sign-in was replaced by a newer one'), page.slice(0, 300));
+        assert.ok(page.includes('href="/auth/login?next='), 'a way to start again');
+        assert.ok(!page.includes('OpenVibe.Bot'), 'the page names Tips, not another site');
     });
 
     await check('a callback without the verifier cookie is refused too (the code could not be exchanged)', async () => {
