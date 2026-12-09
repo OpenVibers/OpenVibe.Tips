@@ -190,4 +190,4 @@ ul.mod-list, ul.plain { list-style: none; padding: 0; }
 @media (prefers-reduced-motion: reduce) { .tp-scene-alert, .tp-scene-bar i { animation: none; } }
 html[data-ov-motion=reduced] .tp-scene-alert, html[data-ov-motion=reduced] .tp-scene-bar i { animation: none; }
 /* Design rule 201: the intro is one line on a computer, at most two on a phone. */
-@media (max-width: 640px) { .tp-lede { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } }
+/* Intros are never clamped on a phone: they wrap (design rule never-hide-content; UI notes 274 and 153, 12-09). */
