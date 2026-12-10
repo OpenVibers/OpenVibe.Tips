@@ -1,4 +1,7 @@
 /* OpenVibe.Tips — page styles. Colours follow the shared theme variables (theme-loader.js). */
+/* A field the browser sends focus to (a required amount, an anchor) lands below the sticky bar (12-09, UI note #451,
+   Codex's keyboard walk: Amount (Vibes) was focused at y=2, behind the navbar). */
+html { scroll-padding-top: calc(var(--ovnav-real-h, var(--ovnav-h, 56px)) + 16px); }
 :root {
   --tips-bg: var(--bg-primary, #0a0f1c);
   --tips-card: var(--bg-secondary, #121a2b);
