@@ -229,7 +229,7 @@ function tipForm({ profile, goals, viewer, csrf, idem, values = {}, providers, e
     <label><input type="checkbox" name="hide_amount" value="1"${values.hide_amount ? ' checked' : ''}> Hide the amount <small>(${esc(profile.display_name)} still sees it; a goal bar still moves by it)</small></label>
     <label class="when-tip"><input type="checkbox" name="private_message" value="1"${values.private_message ? ' checked' : ''}> Keep my message private <small>(a tip only: ${esc(profile.display_name)} reads it, it is not shown on stream or on this site)</small></label>
   </fieldset>
-  <button type="submit" class="btn">${viewer ? 'Send' : 'Sign in to send'}</button>
+  <button type="submit" class="btn"${viewer ? '' : ' formnovalidate'}>${viewer ? 'Send' : 'Sign in to send'}</button>
   <p class="fine">Tips are final once paid. Your receipt shows the payment and delivery status separately. You can download or erase your tips data from your <a href="/receipts">receipts</a>.</p>
 </form>`;
 }
