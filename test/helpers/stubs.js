@@ -109,11 +109,6 @@ async function startNetwork() {
             }
             return send(res, 200, { access_token: signService({ sub: `svc:${body.client_id}`, aud: [body.audience], cap }), token_type: 'Bearer', expires_in: 300 });
         }
-        // The person's wallet, as them (Network's /api/v1/me/wallet): the tip form shows their Vibes (UI note #516).
-        if (req.url === '/api/v1/me/wallet' && req.method === 'GET') {
-            if (!/^Bearer \S+/.test(String(req.headers.authorization || ''))) return send(res, 401, { error: 'sign in' });
-            return send(res, 200, { balances: { vibes: { label: 'Vibes', amount: '400', currency: 'vibes-bits', scale: 0 } } });
-        }
         if (req.url === '/internal/subject-assertions' && req.method === 'POST') {
             // The mint route (ADR-003, the 2026-11-06 amendment): a first-party service hands over the
             // person's own token and gets back a 60-second assertion naming the person.
@@ -220,6 +215,12 @@ async function startBilling(network) {
         if (req.url === '/api/health') return send(res, state.down ? 503 : 200, state.down ? { code: 'billing.unavailable' } : { ok: true, service: 'billing' });
         // Public rates: the Vibes scale (one currency, D13: 2 at par); a test sets state.vibesScale.
         if (req.method === 'GET' && req.url === '/api/v1/rates') return send(res, state.down ? 503 : 200, { currency: 'vibes-bits', bits_per_usd: 100, vibes_scale: state.vibesScale || 0 });
+        // The person's wallet, as them (Billing's /api/v1/me/wallet; Network has none, 12-11 UI note #535): the tip form shows
+        // their Vibes (UI note #516).
+        if (req.method === 'GET' && req.url === '/api/v1/me/wallet') {
+            if (!/^Bearer \S+/.test(String(req.headers.authorization || ''))) return send(res, 401, { error: 'sign in' });
+            return send(res, 200, { balances: { vibes: { label: 'Vibes', amount: '400', currency: 'vibes-bits', scale: 0 } } });
+        }
         const body = raw ? JSON.parse(raw) : {};
         calls.push({ method: req.method, url: req.url, body, key: req.headers['idempotency-key'] || null, assertion: req.headers['x-ov-subject-assertion'] || null });
         if (state.down) return send(res, 503, { code: 'billing.unavailable' });
