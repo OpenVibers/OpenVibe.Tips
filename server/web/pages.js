@@ -195,7 +195,7 @@ function home({ creators, live = [] }) {
 }
 
 /** The tip form: every field works as a plain POST. */
-function tipForm({ profile, goals, viewer, csrf, idem, values = {}, providers, error, sounds = [] }) {
+function tipForm({ profile, goals, viewer, csrf, idem, values = {}, providers, error, sounds = [], vibesHave = null }) {
     const kinds = [['tip', 'Tip', profile.min_amount]];
     kinds.push(['paid_message', 'Paid message (highlighted in chat)', Math.max(profile.min_amount, profile.paid_message_min)]);
     if (profile.tts_enabled) kinds.push(['tts', 'Text-to-speech (read out on stream)', Math.max(profile.min_amount, profile.tts_min_amount)]);
@@ -222,7 +222,7 @@ function tipForm({ profile, goals, viewer, csrf, idem, values = {}, providers, e
   </fieldset>` : ''}
   ${active.length ? `<label>Count toward <select name="goal_id">${active.length > 1 ? '<option value="">No goal</option>' : ''}${active.map((g) => `<option value="${esc(g.id)}"${values.goal_id === g.id ? ' selected' : ''}>${esc(g.title)}</option>`).join('')}</select></label>` : ''}
   <fieldset class="pay"><legend>Pay with</legend>
-    <label><input type="radio" name="pay_with" value="credit"${values.pay_with !== 'checkout' ? ' checked' : ''}> My Vibes balance</label>
+    <label><input type="radio" name="pay_with" value="credit"${values.pay_with !== 'checkout' ? ' checked' : ''}> My Vibes balance${vibesHave && Number.isFinite(Number(vibesHave.amount)) ? ` <small class="pay-have">(you have ${esc(V.text(Number(vibesHave.amount)))} Vibes)</small>` : ''}</label>
     ${providers.length ? `<label><input type="radio" name="pay_with" value="checkout"${values.pay_with === 'checkout' ? ' checked' : ''}> Checkout (${providers.map(esc).join(', ')}) <small>buys exactly these Vibes and gives them</small></label>
     <p class="pay-quote" data-pay-quote data-prices="${esc(JSON.stringify(V.prices || null))}" data-scale="${V.scale === 2 ? 2 : 0}" aria-live="polite">${checkoutQuote(V, values.amount)}</p>` : ''}
   </fieldset>
@@ -312,7 +312,7 @@ function postsAdmin({ posts = [], tiers = [], csrf, idem }) {
         + composer + mine + '</section>';
 }
 
-function creatorPage({ profile, goals, viewer, csrf, idem, values, providers, error, ownerPreview, sounds = [], posts = [] }) {
+function creatorPage({ profile, goals, viewer, csrf, idem, values, providers, error, ownerPreview, sounds = [], posts = [], vibesHave = null }) {
     const active = goals.filter((g) => g.status === 'active');
     return `${ownerPreview ? '<p class="notice">Your page is switched off: only you can see it, and search engines are told not to index it. Switch it on in the <a href="/dashboard">dashboard</a>.</p>' : ''}
 <section class="creator-head">
@@ -320,7 +320,7 @@ function creatorPage({ profile, goals, viewer, csrf, idem, values, providers, er
   <div><h1>${esc(profile.display_name)}</h1>${profile.headline ? `<p class="headline">${esc(profile.headline)}</p>` : ''}
   <p class="links"><a href="https://openvibe.live/@${esc(profile.handle)}">Watch on OpenVibe.Live</a> · <a href="/@${esc(profile.handle)}/goals">Goals</a>${profile.page.supporters_page ? ` · <a href="/@${esc(profile.handle)}/supporters">Supporters</a>` : ''}</p></div>
 </section>
-${tipForm({ profile, goals, viewer, csrf, idem, values, providers, error, sounds })}
+${tipForm({ profile, goals, viewer, csrf, idem, values, providers, error, sounds, vibesHave })}
 ${active.length ? `<section><h2>Goals</h2>${active.map(goalCard).join('')}</section>` : ''}
 ${postsSection(posts)}
 ${supportLinksSection(profile)}`;

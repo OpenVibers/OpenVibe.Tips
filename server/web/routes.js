@@ -31,7 +31,7 @@ const HOME_DESCRIPTION = 'Tip the creators you watch: paid messages, text-to-spe
 const express = require('express');
 const { sql } = require('openvibe-sdk/db');
 const { TipsError } = require('../util');
-const { viewerMiddleware } = require('./session');
+const { viewerMiddleware, ACCESS_COOKIE } = require('./session');
 const { asyncRouter } = require('./async-router');
 const pages = require('./pages');
 const { asset } = require('./layout');
@@ -537,6 +537,24 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
 
     // ── Creator pages (last: /:handle catches everything else) ──
     const providers = config.billing.providers;
+    /**
+     * The signed-in person's Vibes, beside "My Vibes balance" (UI note #516, 12-11: the form paid from a balance it never
+     * showed, while the bar's only number was OpenCoins). Network's wallet read, as them, a second and a half at most;
+     * no answer leaves the line as it was.
+     */
+    async function vibesOf(req) {
+        const token = req.viewer && req.cookies && req.cookies[ACCESS_COOKIE];
+        if (!token || typeof fetch !== 'function') return null;
+        try {
+            const r = await fetch(`${String(config.network.internalUrl || config.network.url).replace(/\/+$/, '')}/api/v1/me/wallet`, {
+                headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }, signal: AbortSignal.timeout(1500),
+            });
+            if (!r.ok) return null;
+            const w = await r.json();
+            const v = w && w.balances && w.balances.vibes;
+            return v && /^\d{1,15}$/.test(String(v.amount)) ? { amount: String(v.amount), scale: Number(v.scale) || 0 } : null;
+        } catch { return null; }
+    }
     async function creatorView(req, res, { values, error, status = 200 } = {}) {
         const p = await profiles.byHandle(db, req.params.handle);
         const owner = !!(p && req.viewer && req.viewer.subject === p.creator_subject);
@@ -555,7 +573,7 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
             title: `Support ${p.display_name}`, active: 'creator', canonicalPath: `/@${p.handle}`,
             description: p.headline || `Tip ${p.display_name} on OpenVibe.Tips: tips, goals, paid messages${p.tts_enabled ? ', text-to-speech' : ''}${p.media_requests_enabled ? ', media requests' : ''}.`,
             robots: p.page_enabled ? 'index,follow' : 'noindex,nofollow', ogImage: p.avatar_url || undefined, jsonLd,
-            body: pages.creatorPage({ profile: p, goals: list, viewer: req.viewer, csrf, idem: idem(), values, providers, error, ownerPreview: !p.page_enabled, sounds: p.sounds_enabled ? await sounds.list(db, p.creator_subject) : [], posts }),
+            body: pages.creatorPage({ vibesHave: req.viewer ? await vibesOf(req) : null, profile: p, goals: list, viewer: req.viewer, csrf, idem: idem(), values, providers, error, ownerPreview: !p.page_enabled, sounds: p.sounds_enabled ? await sounds.list(db, p.creator_subject) : [], posts }),
         }), status, p.page_enabled ? {} : { 'X-Robots-Tag': 'noindex, nofollow' });
     }
     // The canonical creator addresses: /@<handle>. The root /<handle> forms are kept only as 301s from the old
