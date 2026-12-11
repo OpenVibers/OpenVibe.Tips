@@ -51,7 +51,11 @@ const { createVibesScale } = require('../server/vibes-scale');
         assert.strictEqual(billing.transfers().pop().body.amount, 250, 'and Billing moves 250');
         const receipt = await get(`/receipts/${id}`, viewer);
         assert.match(receipt.text, /<dd>2\.50 Vibes<\/dd>/);
-        assert.match((await get('/')).text, /maru tipped 5\.00 Vibes/, 'the home\'s example too');
+        const home = (await get('/')).text;
+        assert.match(home, /maru tipped 5\.00 Vibes/, 'the home\'s example too');
+        // What it costs to send (12-11: the minimums read "100 Vibes" for a paid message worth 1.00 Vibes).
+        assert.match(home, /Paid message.{0,400}?1\.00 Vibes/s, 'a paid message from 1.00 Vibes');
+        assert.ok(!/[^0-9.,]100 Vibes/.test(home), 'no minimum in whole units');
         void alex;
     });
 

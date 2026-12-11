@@ -72,7 +72,8 @@ function errorBox(msg) { return msg ? `<p class="notice error" role="alert">${es
  * the migration and fails if these drift, so the home page never quotes a number the service does not use.
  */
 const NEW_PAGE_MINIMUMS = Object.freeze({ tip: 1, paid_message: 100, tts: 100, media_request: 25, sound: 50 });
-const vibes = (n) => `${n} ${n === 1 ? 'Vibe' : 'Vibes'}`;
+// A Vibes amount in units, read at Billing's scale (12-11: the home page's minimums read "100 Vibes" for 1.00 Vibes).
+const vibes = (units) => { const t = V.text(units); return `${t} ${t === '1' ? 'Vibe' : 'Vibes'}`; };
 
 /** Questions people ask, answered from how Tips works (also the home's FAQPage JSON-LD). */
 const HOME_FAQ = Object.freeze([
