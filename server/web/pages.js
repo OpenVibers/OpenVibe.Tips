@@ -76,8 +76,10 @@ const NEW_PAGE_MINIMUMS = Object.freeze({ tip: 1, paid_message: 100, tts: 100, m
 const vibes = (units) => { const t = V.text(units); return `${t} ${t === '1' ? 'Vibe' : 'Vibes'}`; };
 
 /** Questions people ask, answered from how Tips works (also the home's FAQPage JSON-LD). */
+/** The FAQ with the rate in Billing's scale (Vibes v2, 12-11: "100 Vibes" in whole Vibes, "1.00 Vibes" at par). */
+const homeFaq = () => HOME_FAQ.map((x) => ({ q: x.q, a: x.a.replace('{PAR}', `${V.text(100)} Vibes`) }));
 const HOME_FAQ = Object.freeze([
-    { q: 'What are Vibes?', a: 'Vibes are your credit balance on OpenVibe: prepaid credit for tips, memberships, AI and items across OpenVibe (100 Vibes is $1 of credit, and Vibes never expire). It is not a bank account and Vibes you buy can\'t be withdrawn; creators can cash out the tips they receive. Your balance is kept by OpenVibe.Billing, and the same Vibes work here and on OpenVibe.Live.' },
+    { q: 'What are Vibes?', a: 'Vibes are your credit balance on OpenVibe: prepaid credit for tips, memberships, AI and items across OpenVibe ({PAR} is $1 of credit, and Vibes never expire). It is not a bank account and Vibes you buy can\'t be withdrawn; creators can cash out the tips they receive. Your balance is kept by OpenVibe.Billing, and the same Vibes work here and on OpenVibe.Live.' },
     { q: 'How do I pay?', a: 'From your Vibes balance, or through a checkout on the creator\'s page. OpenVibe.Billing handles every payment, and your receipt at openvibe.tips/receipts shows when it settled and when your message was delivered.' },
     { q: 'Can I stay anonymous?', a: 'Yes. For each tip you can show your name as "Anonymous" to everyone but yourself, hide the amount from the public, or keep a tip\'s message for the creator only.' },
     { q: 'Can creators on Twitch, YouTube or Kick use it?', a: 'Yes. The alerts and goal bar are web pages a creator adds to OBS or Streamlabs as a browser source, so they show on any stream. Paid messages also appear in the creator\'s OpenVibe chat.' },
@@ -184,7 +186,7 @@ function home({ creators, live = [] }) {
     ] }) + foldBlock({
         id: 'faq',
         head: '<h2 id="faq-h">Questions and answers</h2>',
-        html: `<section class="tp-sec" aria-labelledby="faq-h"><div class="tp-head"><h2>Questions and answers</h2></div><div class="tp-faq">${HOME_FAQ.map((x) => `<details><summary>${esc(x.q)}</summary><p>${esc(x.a)}</p></details>`).join('')}</div></section>`,
+        html: `<section class="tp-sec" aria-labelledby="faq-h"><div class="tp-head"><h2>Questions and answers</h2></div><div class="tp-faq">${homeFaq().map((x) => `<details><summary>${esc(x.q)}</summary><p>${esc(x.a)}</p></details>`).join('')}</div></section>`,
     }) + foldBlock({
         id: 'network',
         head: '<h2 id="network-h">Part of OpenVibe</h2>',
@@ -627,4 +629,4 @@ function errorPage({ status, title, message }) {
 
 module.exports = {
     useVibes,
-    HOME_PANE_IDS, NEW_PAGE_MINIMUMS, HOME_FAQ, SUPPORT_SERVICES, home, creatorPage, goalsPage, supportersPage, receiptsPage, erasePage, receiptPage, dashboard, moderatePage, startPage, invitePage, inviteCreated, tokenCreated, errorPage, tipForm };
+    HOME_PANE_IDS, NEW_PAGE_MINIMUMS, HOME_FAQ, homeFaq, SUPPORT_SERVICES, home, creatorPage, goalsPage, supportersPage, receiptsPage, erasePage, receiptPage, dashboard, moderatePage, startPage, invitePage, inviteCreated, tokenCreated, errorPage, tipForm };
