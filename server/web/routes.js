@@ -539,14 +539,16 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
     const providers = config.billing.providers;
     /**
      * The signed-in person's Vibes, beside "My Vibes balance" (UI note #516, 12-11: the form paid from a balance it never
-     * showed, while the bar's only number was OpenCoins). Network's wallet read, as them, a second and a half at most;
+     * showed, while the bar's only number was OpenCoins). Billing's wallet read, as them, a second and a half at most;
      * no answer leaves the line as it was.
      */
     async function vibesOf(req) {
         const token = req.viewer && req.cookies && req.cookies[ACCESS_COOKIE];
         if (!token || typeof fetch !== 'function') return null;
         try {
-            const r = await fetch(`${String(config.network.internalUrl || config.network.url).replace(/\/+$/, '')}/api/v1/me/wallet`, {
+            // Billing's own wallet (Network only relays it under /wallet/…; its /api/v1/me/wallet is a 404, so the line was
+            // never shown: UI note #535, 12-11).
+            const r = await fetch(`${String(config.billing.url).replace(/\/+$/, '')}/api/v1/me/wallet`, {
                 headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }, signal: AbortSignal.timeout(1500),
             });
             if (!r.ok) return null;
