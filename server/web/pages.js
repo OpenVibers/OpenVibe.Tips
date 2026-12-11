@@ -77,7 +77,7 @@ const vibes = (units) => { const t = V.text(units); return `${t} ${t === '1' ? '
 
 /** Questions people ask, answered from how Tips works (also the home's FAQPage JSON-LD). */
 const HOME_FAQ = Object.freeze([
-    { q: 'What are Vibes?', a: 'Vibes are OpenVibe\'s money for supporting creators (from 11 December 2026, 1.00 Vibes is $1.00). Your balance is kept by OpenVibe.Billing, and the same Vibes work for tips here and on OpenVibe.Live.' },
+    { q: 'What are Vibes?', a: 'Vibes are your credit balance on OpenVibe: prepaid credit for tips, memberships, AI and items across OpenVibe (1.00 Vibes is $1.00 of credit). It is not a bank account and Vibes you buy can\'t be withdrawn; creators can cash out the tips they receive. Your balance is kept by OpenVibe.Billing, and the same Vibes work here and on OpenVibe.Live.' },
     { q: 'How do I pay?', a: 'From your Vibes balance, or through a checkout on the creator\'s page. OpenVibe.Billing handles every payment, and your receipt at openvibe.tips/receipts shows when it settled and when your message was delivered.' },
     { q: 'Can I stay anonymous?', a: 'Yes. For each tip you can show your name as "Anonymous" to everyone but yourself, hide the amount from the public, or keep a tip\'s message for the creator only.' },
     { q: 'Can creators on Twitch, YouTube or Kick use it?', a: 'Yes. The alerts and goal bar are web pages a creator adds to OBS or Streamlabs as a browser source, so they show on any stream. Paid messages also appear in the creator\'s OpenVibe chat.' },
