@@ -74,6 +74,9 @@ const { boot, check, done } = require('./helpers/app');
     });
 
     await check('creator page: indexable when on, goals and a no-JS tip form', async () => {
+        // UI note #516 (12-11): paying from your Vibes says how many you have; signed out, no number.
+        assert.match((await get('/@alex', viewer)).text, /My Vibes balance <small class="pay-have">\(you have 400 Vibes\)<\/small>/);
+        assert.ok(!(await get('/@alex')).text.includes('pay-have'), 'signed out: no balance');
         const r = await get('/@alex');
         assert.strictEqual(r.status, 200);
         assert.match(r.text, /<meta name="robots" content="index,follow">/);
