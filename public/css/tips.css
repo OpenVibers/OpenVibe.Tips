@@ -54,6 +54,9 @@ small, .fine, .meta { color: var(--tips-muted); }
 .bar span { display: block; height: 100%; background: var(--tips-accent); }
 .goal.reached .bar span { background: var(--tips-good); }
 table.list { width: 100%; border-collapse: collapse; font-size: .95rem; }
+/* A narrow screen: a wide table scrolls inside itself, never the page (12-12, UI note 554: /dashboard was 567 px wide in a
+   509 px window). */
+@media (max-width: 700px) { table.list { display: block; max-width: 100%; overflow-x: auto; white-space: nowrap; } }
 table.list th, table.list td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--tips-border); }
 .num { text-align: right !important; font-variant-numeric: tabular-nums; }
 tr.test td, tr.revoked td { color: var(--tips-muted); }
