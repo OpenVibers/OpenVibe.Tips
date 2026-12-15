@@ -147,6 +147,7 @@ const { boot, check, done } = require('./helpers/app');
         assert.match(sm.headers.get('content-type'), /^application\/xml/);
         assert.match(sm.text, /<loc>http:\/\/tips\.test\/<\/loc>/, 'the sitemap lists the home URL');
         assert.match(sm.text, /<loc>http:\/\/tips\.test\/@alex<\/loc>/);
+        assert.match(sm.text, /<loc>http:\/\/tips\.test\/updates<\/loc>/, 'the update log (12-15)');
         assert.ok(!sm.text.includes('<loc>http://tips.test/alex</loc>'), 'the old root form is not a sitemap page');
         assert.match(sm.text, /<lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/, 'every url carries a real lastmod');
         assert.ok(!sm.text.includes('/@bob<'));
