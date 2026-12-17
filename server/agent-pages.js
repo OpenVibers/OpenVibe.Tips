@@ -21,7 +21,7 @@ function createAgentPages({ domain, config, layout, liveNow = { list: async () =
             db.many(sql`SELECT creator_subject, handle, display_name, avatar_url, headline FROM creator_tip_profiles WHERE page_enabled ORDER BY updated_at DESC LIMIT 24`),
             liveNow.list(),
         ]);
-        const creators = await Promise.all(rows.map(async (p) => {
+        const creators = await Promise.all((await profiles.project(rows)).map(async (p) => {
             const [goal] = await goals.presentMany(db, (await goals.list(db, p.creator_subject, { status: 'active' })).slice(0, 1));
             return { handle: p.handle, display_name: p.display_name, avatar_url: p.avatar_url, headline: p.headline, goal: goal ? { title: goal.title, percent: goal.percent } : null };
         }));
@@ -78,7 +78,7 @@ function createAgentPages({ domain, config, layout, liveNow = { list: async () =
         if (p === '/updates') return updates();
         const m = /^\/@([^/]+)(\/goals|\/supporters)?$/.exec(p);
         if (!m) return null;
-        const handle = profiles.normalizeHandle(m[1]);
+        const handle = domain.accounts ? require('./clients/accounts').lookupKey(m[1]) : profiles.normalizeHandle(m[1]);
         if (!handle) return null;
         if (m[2] === '/goals') return creatorGoals(handle);
         if (m[2] === '/supporters') return creatorSupporters(handle);

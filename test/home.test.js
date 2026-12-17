@@ -25,7 +25,7 @@ const { createLiveNow } = require('../server/clients/live-now');
         const live = createLiveNow({ config: { liveNow: true, liveUrl: 'https://live.test' }, fetchImpl, now: () => clock, log: { warn() {} } });
         const list = await live.list();
         assert.deepStrictEqual(list.map((x) => x.username), ['busy_1', 'quiet'], 'live, safe-for-work, valid names, most watched first');
-        assert.deepStrictEqual(list[0], { username: 'busy_1', name: 'Busy', title: 'Speedrun', category: 'gaming', viewers: 40, started_at: null, url: 'https://live.test/@busy_1' });
+        assert.deepStrictEqual(list[0], { username: 'busy_1', name: 'busy_1', title: 'Speedrun', category: 'gaming', viewers: 40, started_at: null, url: 'https://live.test/@busy_1' });
         assert.ok(!JSON.stringify(list).includes('never shown'), 'no AI text');
         await live.list();
         assert.strictEqual(calls, 1, 'cached');

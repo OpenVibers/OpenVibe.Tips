@@ -160,13 +160,16 @@ function v1Router({ domain, apiAuth, limits, subjectAssertion }) {
     r.patch('/profiles/:creator', edit, ...write(async (req, res) => {
         const b = req.body || {};
         let p;
+        if (domain.accounts && ['display_name', 'handle', 'username'].some((k) => Object.hasOwn(b, k))) {
+            fail(422, 'tips.network_identity', 'Change your username and capitalization on OpenVibe.Network.');
+        }
         if (req.params.creator === 'me') {
             if (req.principal.kind !== 'user') fail(401, 'token.missing', '`me` needs a user token');
             p = await profiles.ensure(req.principal.subject, { username: req.principal.username, displayName: req.principal.name, avatarUrl: req.principal.avatar });
         } else if (req.principal.kind === 'service' && /^usr_/.test(req.params.creator) && !(await profiles.bySubject(db, req.params.creator))) {
             allow(req, CAP.profileUpdate);
             // A service opening a profile for a creator names the account projection it knows.
-            if (!b.handle) fail(422, 'tips.invalid_input', 'handle is required to create a profile');
+            if (!domain.accounts && !b.handle) fail(422, 'tips.invalid_input', 'handle is required to create a profile');
             p = await profiles.ensure(userSubject(req.params.creator, 'creator'), { username: b.handle, displayName: b.display_name || b.handle, avatarUrl: b.avatar_url });
         } else {
             p = await creatorOf(req, req.params.creator);
@@ -193,14 +196,17 @@ function v1Router({ domain, apiAuth, limits, subjectAssertion }) {
             if (p.kind === 'service') {
                 allow(req, cap);
                 supporter = userSubject(b.supporter, 'supporter');
-                supporterName = displayName(b.supporter_name) || null;
+                supporterName = domain.accounts ? null : displayName(b.supporter_name) || null;
                 // The service pays for this person: the person's own assertion says they allowed it.
                 await assertion.person(req, supporter);
             } else {
                 supporter = p.subject;
-                supporterName = displayName(b.supporter_name) || p.name || p.username;
+                supporterName = domain.accounts ? null : displayName(b.supporter_name) || p.name || p.username;
             }
-            const profile = await creatorOf(req, b.creator);
+            // A client must confirm an immutable payee. A handle typed during discovery
+            // may have changed hands since a checkout was shown or retried.
+            const creator = domain.accounts ? userSubject(b.creator, 'creator') : b.creator;
+            const profile = await creatorOf(req, creator);
             const funding = b.pay_with || 'credit';
             const tp = req.ov && req.ov.traceparent;
             // The person's own subject assertion (plan H1): it travels on to Billing, which checks it
@@ -287,7 +293,7 @@ function v1Router({ domain, apiAuth, limits, subjectAssertion }) {
     r.post('/interactions/external', limits('tips.interaction.record', { minute: 60, hour: 1200 }), ...write(async (req, res) => {
         allow(req, CAP.interactionRecord);
         const b = req.body || {};
-        const profile = await creatorOf(req, b.creator);
+        const profile = await creatorOf(req, domain.accounts ? userSubject(b.creator, 'creator') : b.creator);
         const out = await interactions.recordExternal(profile, b);
         res.status(out.replay ? 200 : 201).json({ interaction: await interactions.present(db, out.interaction, { viewer: 'service' }), duplicate: out.replay });
     }));

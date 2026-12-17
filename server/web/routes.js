@@ -106,7 +106,7 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
             liveNow.list(),
         ]);
         // Each creator's first active goal: its title and percent only (a public goal bar shows both, amounts or not).
-        const creators = await Promise.all(rows.map(async (p) => {
+        const creators = await Promise.all((await profiles.project(rows)).map(async (p) => {
             const [goal] = await goals.presentMany(db, (await goals.list(db, p.creator_subject, { status: 'active' })).slice(0, 1));
             return { handle: p.handle, display_name: p.display_name, avatar_url: p.avatar_url, headline: p.headline, goal: goal ? { title: goal.title, percent: goal.percent } : null };
         }));
@@ -131,10 +131,27 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
         allowAI: false,
     })));
     r.get('/sitemap.xml', async (req, res) => {
-        const rows = await db.many(sql`SELECT handle, updated_at FROM creator_tip_profiles WHERE page_enabled ORDER BY handle`);
+        let rows;
+        if (domain.accounts) {
+            // Public pages only. Never hydrate every account just to serve the sitemap index.
+            // Each child map is one PK range + one bounded Network batch (including under churn).
+            const start = req.query.start;
+            if (start !== undefined && !require('openvibe-contracts').ids.isSubjectId('user', start)) return notFound(req, res);
+            const range = await db.many(sql`SELECT creator_subject, updated_at FROM creator_tip_profiles
+                WHERE page_enabled AND creator_subject >= ${start || ''} ORDER BY creator_subject LIMIT 501`);
+            if (!start && range.length > 500) {
+                const anchors = await db.many(sql`SELECT creator_subject FROM
+                    (SELECT creator_subject, row_number() OVER (ORDER BY creator_subject) AS n
+                     FROM creator_tip_profiles WHERE page_enabled) AS pages
+                    WHERE (n - 1) % 500 = 0 ORDER BY creator_subject LIMIT 50000`);
+                const maps = anchors.map((row) => ({ loc: `${config.baseUrl}/sitemap.xml?start=${encodeURIComponent(row.creator_subject)}` }));
+                return res.type('application/xml').set('Cache-Control', 'no-store').send(seo.sitemapIndexXml(maps));
+            }
+            rows = await profiles.project(range.slice(0, 500));
+        } else rows = await db.many(sql`SELECT handle, updated_at FROM creator_tip_profiles WHERE page_enabled ORDER BY handle`);
         // 12-15 (the owner: "anything not offered to search engines is offered"): the update log is indexed and was in no sitemap.
         const urls = [{ loc: `${config.baseUrl}/`, lastmod: BOOT_AT }, { loc: `${config.baseUrl}/updates`, lastmod: BOOT_AT }, ...rows.map((p) => ({ loc: `${config.baseUrl}/@${p.handle}`, lastmod: p.updated_at }))];
-        res.type('application/xml').set('Cache-Control', cache.htmlHeaders({ maxAge: 900 })).send(seo.sitemapXml(urls));
+        res.type('application/xml').set('Cache-Control', domain.accounts ? 'no-store' : cache.htmlHeaders({ maxAge: 900 })).send(seo.sitemapXml(urls));
     });
     // /llms.txt (llmstxt.org): a plain-markdown map of the site for language-model crawlers.
     // AGT-5: each of this site's own pages is linked at its Markdown twin (markdown: true, base: the site origin).
@@ -162,9 +179,11 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
     // here is per-person — signed-in, private and overlay pages are never included. maxBytes caps the
     // response (512 KiB) and the shared kit ends it with a pointer back to /llms.txt when it truncates.
     r.get('/llms-full.txt', async (req, res) => {
-        const rows = await db.many(sql`SELECT handle, display_name FROM creator_tip_profiles WHERE page_enabled ORDER BY handle`);
+        const rows = domain.accounts
+            ? await profiles.project(await db.many(sql`SELECT creator_subject FROM creator_tip_profiles WHERE page_enabled ORDER BY updated_at DESC LIMIT 500`))
+            : await db.many(sql`SELECT handle, display_name FROM creator_tip_profiles WHERE page_enabled ORDER BY handle`);
         const legalSite = { id: 'tips', service: 'tips', host: 'openvibe.tips', name: SITE_NAME, profile: 'ugc' };
-        res.type('text/plain').set('Cache-Control', cache.htmlHeaders({ maxAge: 3600 })).send(seo.llmsFull({
+        res.type('text/plain').set('Cache-Control', domain.accounts ? 'no-store' : cache.htmlHeaders({ maxAge: 3600 })).send(seo.llmsFull({
             site: { name: SITE_NAME, url: config.baseUrl },
             summary: SITE_SUMMARY,
             base: config.baseUrl,
@@ -195,7 +214,7 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
             interactions.presentMany(db, rows, { viewer: 'supporter' }),
             profiles.bySubjects(db, rows.map((i) => i.creator_subject)),
         ]);
-        return views.map((v, k) => { const p = byCreator.get(rows[k].creator_subject); return { ...v, creator_handle: p && p.handle, creator_name: p && p.display_name }; });
+        return views.map((v, k) => { const p = byCreator.get(rows[k].creator_subject); return { ...v, creator_handle: p && p.handle, creator_name: p && p.display_name, creator_subject: p && p.creator_subject }; });
     }
     r.get('/receipts', withViewer, async (req, res) => {
         if (!req.viewer) return res.redirect(`/auth/login?next=${encodeURIComponent('/receipts')}`);
@@ -558,11 +577,22 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
             return v && /^\d{1,15}$/.test(String(v.amount)) ? { amount: String(v.amount), scale: Number(v.scale) || 0 } : null;
         } catch { return null; }
     }
+    // An external integration can bookmark the immutable account instead of a mutable handle.
+    r.get('/u/:subject', withViewer, async (req, res) => {
+        const p = await profiles.bySubject(db, req.params.subject);
+        if (!p || !p.page_enabled) return notFound(req, res);
+        const query = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
+        return res.set('Cache-Control', 'no-store').redirect(302, `/@${encodeURIComponent(p.handle)}${query}`);
+    });
+
+    const pageProfile = async (req) => Object.hasOwn(req, 'creatorProfile')
+        ? req.creatorProfile : profiles.byHandle(db, req.params.handle);
+
     async function creatorView(req, res, { values, error, status = 200 } = {}) {
-        const p = await profiles.byHandle(db, req.params.handle);
+        const p = await pageProfile(req);
         const owner = !!(p && req.viewer && req.viewer.subject === p.creator_subject);
         if (!p || (!p.page_enabled && !owner)) return notFound(req, res);
-        if (p.handle !== String(req.params.handle)) return res.set('Cache-Control', 'public, max-age=86400').redirect(301, `/@${encodeURIComponent(p.handle)}`);   // Name → the one canonical /@name
+        if (p.handle !== String(req.params.handle) && !domain.accounts) return res.set('Cache-Control', 'public, max-age=86400').redirect(301, `/@${encodeURIComponent(p.handle)}`);   // Name → the one canonical /@name
         // The page shows what the public sees, for the creator too (a preview); the dashboard has the rest.
         const list = await goals.publicGoals(db, await goals.list(db, p.creator_subject), p);
         // The members-only posts: the title and the tier are public, the text only for a member of a
@@ -582,9 +612,9 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
     // The canonical creator addresses: /@<handle>. The root /<handle> forms are kept only as 301s from the old
     // links (and the reserved list only guards that old space); new links, canonicals, the sitemap and IndexNow
     // all use /@.
-    r.get('/@:handle', withViewer, async (req, res, next) => (profiles.normalizeHandle(req.params.handle) ? await creatorView(req, res) : next()));
+    r.get('/@:handle', withViewer, async (req, res, next) => (domain.accounts || profiles.normalizeHandle(req.params.handle) ? await creatorView(req, res) : next()));
     r.get('/@:handle/goals', withViewer, async (req, res, next) => {
-        const p = await profiles.byHandle(db, req.params.handle);
+        const p = await pageProfile(req);
         if (!p) return next();
         const owner = req.viewer && req.viewer.subject === p.creator_subject;
         if (!p.page_enabled && !owner) return notFound(req, res);
@@ -594,7 +624,7 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
         }));
     });
     r.get('/@:handle/supporters', withViewer, async (req, res, next) => {
-        const p = await profiles.byHandle(db, req.params.handle);
+        const p = await pageProfile(req);
         if (!p) return next();
         const owner = req.viewer && req.viewer.subject === p.creator_subject;
         // Off unless the creator shows it; the creator gets a preview while it is off.
@@ -612,6 +642,7 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
     // Old root links, for the 301 window: /name → /@name (query kept). A name that is not a creator is still a
     // 404; the reserved names never redirect because normalizeHandle refuses them.
     const legacy = (suffix) => async (req, res, next) => {
+        if (domain.accounts) return next(); // already resolved before the Markdown layer
         const handle = profiles.normalizeHandle(req.params.handle);
         if (!handle) return next();
         const p = await profiles.byHandle(db, handle);
@@ -626,6 +657,7 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
     // Old in-flight tip forms: 308 keeps the method and body while moving them to the canonical address.
     r.post('/:handle/tip', withViewer, async (req, res, next) => {
         if (String(req.params.handle).startsWith('@')) return next();   // the canonical /@:handle/tip route below
+        if (domain.accounts) return res.status(409).set('Cache-Control', 'no-store').send('Reopen the current creator page and confirm the recipient before sending.');
         const handle = profiles.normalizeHandle(req.params.handle);
         if (!handle) return next();
         const p = await profiles.byHandle(db, handle);
@@ -638,9 +670,13 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
         if (!p) return next();
         if (!req.viewer) return res.redirect(303, `/auth/login?next=${encodeURIComponent(`/@${p.handle}`)}`);
         const b = req.body || {};
+        if ((domain.accounts || b.creator_subject !== undefined) && b.creator_subject !== p.creator_subject) {
+            return res.status(409).set('Cache-Control', 'no-store').send('The recipient changed or the form expired. Check the creator and open a new form.');
+        }
+        req.creatorProfile = p; // Error redisplays keep form data bound to this account.
         const values = {
             kind: b.kind, amount: b.amount, message: b.message, tts_text: b.tts_text, tts_voice: b.tts_voice, media_url: b.media_url, sound_id: b.sound_id, goal_id: b.goal_id, pay_with: b.pay_with,
-            supporter_name: b.supporter_name, anonymous: bool(b.anonymous), hide_amount: bool(b.hide_amount), private_message: bool(b.private_message),
+            anonymous: bool(b.anonymous), hide_amount: bool(b.hide_amount), private_message: bool(b.private_message),
         };
         if (!csrfOk(req)) return await creatorView(req, res, { values, error: 'That form expired. Please send it again.', status: 403 });
         const owner = req.viewer.subject === p.creator_subject;
@@ -655,7 +691,7 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
                 privacy: { anonymous: values.anonymous, hide_amount: values.hide_amount, private_message: values.private_message },
             };
             const funding = b.pay_with === 'checkout' ? 'checkout' : 'credit';
-            const { interaction, replay } = await interactions.request(p, input, { supporter: req.viewer.subject, supporterName: b.supporter_name || req.viewer.name, funding, idempotencyKey: key });
+            const { interaction, replay } = await interactions.request(p, input, { supporter: req.viewer.subject, supporterName: domain.accounts ? null : b.supporter_name || req.viewer.name, funding, idempotencyKey: key });
             let i = interaction;
             if (!replay) {
                 if (funding === 'credit') {

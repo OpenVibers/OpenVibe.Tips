@@ -38,7 +38,7 @@ const { createPosts } = require('./posts');
 
 const MONEY = { isolation: 'serializable' };
 
-function createDomain({ db, config, outbox, billing, adapters, valkey = null, now = () => Date.now(), log = console, indexnow = null, vip = null }) {
+function createDomain({ db, config, outbox, billing, adapters, valkey = null, now = () => Date.now(), log = console, indexnow = null, vip = null, fetchImpl = globalThis.fetch }) {
     // OpenVibe.VIP without a client (no secret, no grant): every membership is a denial, every tier list
     // is empty and no join link is offered — the members-only posts stay shut.
     const noVip = {
@@ -69,6 +69,7 @@ function createDomain({ db, config, outbox, billing, adapters, valkey = null, no
     // The SDK's kick is async: a rejected relay-off throw would be an unhandled rejection on a floating call.
     ctx.outboxKick = () => { try { Promise.resolve(outbox.kick()).catch(() => {}); } catch { /* relay off */ } };
 
+    ctx.accounts = config.networkUsernames ? require('../clients/accounts').createAccounts({ config, fetchImpl }) : null;
     ctx.profiles = createProfiles(ctx);
     ctx.sounds = createSounds(ctx);
     ctx.goals = createGoals(ctx);

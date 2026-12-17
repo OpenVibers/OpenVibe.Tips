@@ -44,6 +44,8 @@ function loadConfig(env = process.env) {
             prefix: env.VALKEY_PREFIX || 'ov:tips:',
         },
         // Identity: service tokens and user tokens are RS256 JWTs signed by OpenVibe.Network.
+        // Enable only after Network serves versioned subject and current-name projections.
+        networkUsernames: bool(env.TIPS_NETWORK_USERNAMES),
         network: {
             url: networkUrl,
             internalUrl: trim(env.OV_NETWORK_INTERNAL_URL || 'http://127.0.0.1:4000'),

@@ -182,11 +182,19 @@ function createInteractions(ctx) {
         }
         const target = entityRef(input.target);
         const privacy = parsePrivacy(input.privacy, v.kind);
+        // A Network tip carries a snapshot of the real supporter's username, never arbitrary
+        // text from a form, service, or stale JWT. The ID remains the only monetary reference.
+        if (ctx.accounts) supporterName = privacy.anonymous ? null : (await ctx.accounts.requireAccount(from)).display_name;
         if (!privacy.anonymous) checkName(profile, displayName(supporterName));
         return ctx.tx(async (t) => {
             if (idempotencyKey) {
                 const prev = await t.maybe(sql`SELECT * FROM tip_interactions WHERE idempotency_key = ${idempotencyKey}`);
-                if (prev) return { interaction: prev, replay: true };
+                if (prev) {
+                    if (prev.creator_subject !== profile.creator_subject || prev.supporter_subject !== from) {
+                        fail(409, 'tips.recipient_changed', 'This request was already used for another account.');
+                    }
+                    return { interaction: prev, replay: true };
+                }
             }
             if (funding === 'checkout') {
                 // Each unpaid checkout is a Billing intent and a row here: bounded per supporter.
@@ -528,12 +536,20 @@ function createInteractions(ctx) {
         if (!ref || ref.length > 200) fail(422, 'tips.invalid_input', 'provider_ref (the provider event id) is required');
         const cents = positiveInt(input.amount_cents, 'amount_cents', 100_000_000);
         const privacy = parsePrivacy(input.privacy, 'tip');
+        const supporter = input.supporter ? userSubject(input.supporter, 'supporter') : null;
+        // External guest labels are provider attribution, not Network account names.
+        const name = ctx.accounts && supporter
+            ? (privacy.anonymous ? null : (await ctx.accounts.requireAccount(supporter)).display_name)
+            : displayName(input.supporter_name);
         return ctx.tx(async (t) => {
             const prev = await t.maybe(sql`SELECT * FROM tip_interactions WHERE provider = ${provider} AND provider_ref = ${ref}`);
-            if (prev) return { interaction: prev, replay: true };
+            if (prev) {
+                if (prev.creator_subject !== profile.creator_subject) fail(409, 'tips.recipient_changed', 'This provider record belongs to a different account.');
+                return { interaction: prev, replay: true };
+            }
             const i = await insert(t, {
-                id: prefixedId('tint', ctx.now()), creator_subject: profile.creator_subject, supporter_subject: input.supporter ? userSubject(input.supporter, 'supporter') : null,
-                supporter_name: displayName(input.supporter_name) || 'Someone', kind: 'tip', amount: cents, amount_cents: cents,
+                id: prefixedId('tint', ctx.now()), creator_subject: profile.creator_subject, supporter_subject: supporter,
+                supporter_name: name || 'Someone', kind: 'tip', amount: cents, amount_cents: cents,
                 message: text(input.message, 'message', 500), request: input.goal_id ? { goal_id: String(input.goal_id) } : {},
                 funding: 'external', settlement: 'external', payment_state: 'pending', delivery_state: 'awaiting_payment',
                 // origin external: the provider (or Live's webhook) already announced it in chat; with
