@@ -41,10 +41,16 @@ function createModeration(ctx) {
     // ── Moderators ───────────────────────────────────────────
     const isModerator = async (q, creator, subject) => !!(subject && await q.maybe(sql`SELECT 1 FROM tip_moderators
         WHERE creator_subject = ${creator} AND moderator_subject = ${subject} AND removed_at IS NULL`));
-    const listModerators = (q, creator) => q.many(sql`SELECT * FROM tip_moderators WHERE creator_subject = ${creator} AND removed_at IS NULL ORDER BY created_at`);
+    async function listModerators(q, creator) {
+        const rows = await q.many(sql`SELECT * FROM tip_moderators WHERE creator_subject = ${creator} AND removed_at IS NULL ORDER BY created_at`);
+        if (!ctx.accounts) return rows;
+        // Keep unmapped subjects removable; never substitute the holder of their old name.
+        const people = await ctx.accounts.many(rows.map((row) => row.moderator_subject));
+        return rows.map((row) => ({ ...row, name: people.get(row.moderator_subject)?.display_name || null }));
+    }
     /** Creators whose interactions this person moderates (with their handles). */
     const moderatedBy = (q, subject) => q.many(sql`SELECT p.creator_subject, p.handle, p.display_name FROM tip_moderators m
-        JOIN creator_tip_profiles p ON p.creator_subject = m.creator_subject WHERE m.moderator_subject = ${subject} AND m.removed_at IS NULL ORDER BY p.handle`);
+        JOIN creator_tip_profiles p ON p.creator_subject = m.creator_subject WHERE m.moderator_subject = ${subject} AND m.removed_at IS NULL ORDER BY p.handle`).then(ctx.profiles.project);
 
     /** In q's transaction, or a new one: the creator's row is locked while the limit is counted. */
     function addModerator(q, creator, moderator, { name, addedBy }) {
@@ -55,8 +61,8 @@ function createModeration(ctx) {
             const count = await t.value(sql`SELECT count(*) FROM tip_moderators WHERE creator_subject = ${creator} AND removed_at IS NULL`);
             if (!(await isModerator(t, creator, subject)) && count >= MAX_MODERATORS) fail(409, 'tips.too_many_moderators', `remove a moderator first (${MAX_MODERATORS} at most)`);
             return presentModerator(await t.one(sql`INSERT INTO tip_moderators (creator_subject, moderator_subject, name, added_by, created_at)
-            VALUES (${creator}, ${subject}, ${displayName(name)}, ${addedBy}, ${iso(ctx.now())})
-            ON CONFLICT (creator_subject, moderator_subject) DO UPDATE SET removed_at = NULL, name = COALESCE(excluded.name, tip_moderators.name), added_by = excluded.added_by
+            VALUES (${creator}, ${subject}, ${ctx.accounts ? null : displayName(name)}, ${addedBy}, ${iso(ctx.now())})
+            ON CONFLICT (creator_subject, moderator_subject) DO UPDATE SET removed_at = NULL, name = CASE WHEN ${!!ctx.accounts} THEN NULL ELSE COALESCE(excluded.name, tip_moderators.name) END, added_by = excluded.added_by
             RETURNING *`));
         });
     }

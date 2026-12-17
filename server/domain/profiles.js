@@ -3,7 +3,8 @@
 /**
  * Creator tip profiles: one per creator subject. A profile is created the first time the creator
  * opens the dashboard (or a service creates it for them); the handle and display name are a
- * projection of the Network account, refreshed on every dashboard visit.
+ * legacy projection only. In Network mode every public projection comes from the
+ * authority by subject, never a stored handle or a session token.
  *
  * page_enabled is the creator's switch for the public page at openvibe.tips/<handle>: while it is
  * off the page answers 404 to everyone else and nothing about it is indexable.
@@ -20,6 +21,7 @@
  * (filter.js; `filter` in the API): filterOf(subject) is what every public view applies.
  */
 const { sql } = require('openvibe-sdk/db');
+const { ids } = require('openvibe-contracts');
 const { fail, iso, text } = require('../util');
 const filterLib = require('./filter');
 const supportLinks = require('./support-links');
@@ -28,7 +30,7 @@ const HANDLE_RE = /^[a-z0-9][a-z0-9_.-]{0,39}$/;
 // Paths the site itself uses; no creator page can take them.
 const RESERVED = new Set(['api', 'auth', 'overlay', 'internal', 'dashboard', 'receipts', 'assets', 'css', 'js', 'img', 'favicon.svg',
     'robots.txt', 'sitemap.xml', 'llms.txt', 'release.json', 'manifest.webmanifest', 'terms', 'privacy', 'dmca', 'tos', 'about', 'help', 'goals', 'tips', 'admin', 'www',
-    'moderate', 'supporters', 'metrics', 'start']);
+    'moderate', 'supporters', 'metrics', 'start', 'updates', 'llms-full.txt', 'favicon.ico']);
 const VOICES = ['gary', 'brian', 'amy', 'emma', 'joey', 'justin', 'matthew', 'salli', 'kimberly', 'kendra', 'ivy', 'joanna'];
 
 function normalizeHandle(v) {
@@ -61,12 +63,34 @@ function parse(row) {
 const HANDLE_TAKEN = 'creator_tip_profiles_handle_key';
 
 function createProfiles(ctx) {
-    const { db } = ctx;
+    const { db, accounts } = ctx;
+    const stored = async (q, s) => parse(await q.maybe(sql`SELECT * FROM creator_tip_profiles WHERE creator_subject = ${String(s || '')}`));
 
-    const bySubject = async (q, s) => parse(await q.maybe(sql`SELECT * FROM creator_tip_profiles WHERE creator_subject = ${String(s || '')}`));
-    const byHandle = async (q, h) => { const n = normalizeHandle(h); return n ? parse(await q.maybe(sql`SELECT * FROM creator_tip_profiles WHERE handle = ${n}`)) : null; };
-    /** usr_… or a handle (with or without @). */
-    const resolve = async (q, ref) => (/^usr_/.test(String(ref || '')) ? await bySubject(q, String(ref)) : await byHandle(q, ref));
+    /** A batched projection over immutable keys. Missing/deleted identities are never looked up by name. */
+    async function project(rows) {
+        if (!accounts || !rows.length) return rows;
+        const people = await accounts.many(rows.map((r) => r.creator_subject));
+        return rows.filter((r) => people.has(r.creator_subject)).map((r) => ({ ...r, ...people.get(r.creator_subject) }));
+    }
+
+    async function bySubject(q, subject) {
+        const row = await stored(q, subject);
+        if (!accounts || !row) return row;
+        return (await project([row]))[0] || null;
+    }
+
+    async function byHandle(q, h, options) {
+        if (!accounts) {
+            const n = normalizeHandle(h);
+            return n ? parse(await q.maybe(sql`SELECT * FROM creator_tip_profiles WHERE handle = ${n}`)) : null;
+        }
+        const person = await accounts.active(h, options);
+        const row = person && await stored(q, person.creator_subject);
+        return row ? { ...row, ...person } : null;
+    }
+
+    /** A complete usr_… id, or a current handle (with or without @). */
+    const resolve = async (q, ref) => ids.isSubjectId('user', ref) ? bySubject(q, ref) : byHandle(q, ref);
 
     /** A handle not held by another creator: the username, else username-<suffix of the subject>. */
     async function freeHandle(q, subject, username) {
@@ -81,6 +105,19 @@ function createProfiles(ctx) {
      * at once create it once; a handle another creator took meanwhile is looked for again.
      */
     async function ensure(subject, claims = {}, attempt = 0) {
+        if (accounts) {
+            const person = await accounts.requireAccount(subject);
+            const at = iso(ctx.now());
+            // Do not rewrite a different user's legacy row on reassignment. The existing
+            // NOT NULL UNIQUE slot gets a non-routable value outside the old handle grammar.
+            const existing = await stored(db, subject);
+            const inserted = existing || await db.maybe(sql`INSERT INTO creator_tip_profiles (creator_subject, handle, display_name, avatar_url, created_at, updated_at)
+                VALUES (${subject}, ${`~${subject}`}, ${person.display_name}, ${safeUrl(person.avatar_url)}, ${at}, ${at})
+                ON CONFLICT (creator_subject) DO NOTHING RETURNING *`);
+            const row = inserted ? parse(inserted) : await stored(db, subject);
+            if (!row) fail(409, 'tips.profile_changed', 'Please reload your profile.');
+            return { ...row, ...person };
+        }
         try { return await ensureOnce(subject, claims); } catch (e) {
             if (e.code === '23505' && e.constraint === HANDLE_TAKEN && attempt < 2) return await ensure(subject, claims, attempt + 1);
             throw e;
@@ -117,16 +154,22 @@ function createProfiles(ctx) {
      * A settings change, on the locked row (two changes at once apply one after the other, neither lost).
      * With expectedRevision it applies only to that revision (else 409).
      */
-    function update(subject, patch = {}, { expectedRevision } = {}) {
+    async function update(subject, patch = {}, { expectedRevision } = {}) {
+        // Resolve before taking a lock. An old JWT, dashboard or service cannot set either name.
+        if (accounts && ['display_name', 'handle', 'username'].some((k) => Object.hasOwn(patch, k))) {
+            fail(422, 'tips.network_identity', 'Change your username and capitalization on OpenVibe.Network.');
+        }
+        const person = accounts && await accounts.requireAccount(subject);
         return ctx.tx(async (t) => {
             const p = parse(await t.maybe(sql`SELECT * FROM creator_tip_profiles WHERE creator_subject = ${String(subject || '')} FOR UPDATE`));
             if (!p) fail(404, 'tips.profile_not_found', 'no tip profile for this creator');
             if (expectedRevision != null && Number(expectedRevision) !== p.revision) fail(409, 'tips.revision_conflict', `the profile is at revision ${p.revision}`);
-            return await change(t, p, patch);
+            return await change(t, p, patch, person);
         });
     }
 
-    async function change(t, p, patch) {
+    async function change(t, p, patch, person) {
+        if (person) p = { ...p, ...person };
         const subject = p.creator_subject;
         const set = {};
         for (const k of BOOLS) if (patch[k] !== undefined) set[k] = on(patch[k]);
@@ -175,8 +218,9 @@ function createProfiles(ctx) {
         if (!Object.keys(set).length) return p;
         const next = parse(await t.one(sql`UPDATE creator_tip_profiles SET ${sql.set({ ...set, updated_at: iso(ctx.now()) })}, revision = revision + 1
             WHERE creator_subject = ${subject} RETURNING *`));
-        pingPublic(p, next);
-        return next;
+        const result = person ? { ...next, ...person } : next;
+        pingPublic(p, result);
+        return result;
     }
 
     /**
@@ -197,6 +241,7 @@ function createProfiles(ctx) {
     function present(p, { owner = false } = {}) {
         if (!p) return null;
         const out = {
+            ...(accounts ? { identity_version: p.identity_version } : {}),
             creator: { type: 'user', id: p.creator_subject }, handle: p.handle, display_name: p.display_name, avatar_url: p.avatar_url || null,
             headline: p.headline || null, page_enabled: p.page_enabled, accepting: p.accepting, url: `${ctx.config.baseUrl}/@${p.handle}`,
             minimums: {
@@ -227,7 +272,8 @@ function createProfiles(ctx) {
         const list = [...new Set(subjects)];
         const out = new Map(list.map((s) => [s, null]));
         if (!list.length) return out;
-        for (const row of await q.many(sql`SELECT * FROM creator_tip_profiles WHERE creator_subject = ANY(${list})`)) out.set(row.creator_subject, parse(row));
+        const rows = await q.many(sql`SELECT * FROM creator_tip_profiles WHERE creator_subject = ANY(${list})`);
+        for (const row of await project(rows)) out.set(row.creator_subject, parse(row));
         return out;
     }
 
@@ -242,7 +288,7 @@ function createProfiles(ctx) {
         return out;
     }
 
-    return { bySubject, bySubjects, byHandle, resolve, ensure, update, present, normalizeHandle, filterOf, filtersOf };
+    return { bySubject, bySubjects, byHandle, resolve, project, ensure, update, present, normalizeHandle, filterOf, filtersOf };
 }
 
 function safeUrl(u) {

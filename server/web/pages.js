@@ -208,7 +208,7 @@ function tipForm({ profile, goals, viewer, csrf, idem, values = {}, providers, e
     return `<form class="card tip-form" method="post" action="/@${esc(profile.handle)}/tip">
   <h2>Send ${esc(profile.display_name)} something</h2>
   ${errorBox(error)}
-  ${hidden({ csrf: csrf || '', idem })}
+  ${hidden({ csrf: csrf || '', idem, creator_subject: profile.creator_subject })}
   <fieldset class="kinds"><legend>What to send</legend>
     ${kinds.map(([k, label, min]) => `<label><input type="radio" name="kind" value="${k}"${k === kind ? ' checked' : ''}> ${esc(label)} <small>from ${V.text(min)} Vibes</small></label>`).join('\n    ')}
   </fieldset>
@@ -226,7 +226,7 @@ function tipForm({ profile, goals, viewer, csrf, idem, values = {}, providers, e
     ${providers.length ? `<label><input type="radio" name="pay_with" value="checkout"${values.pay_with === 'checkout' ? ' checked' : ''}> Checkout (${providers.map(esc).join(', ')}) <small>buys exactly these Vibes and gives them</small></label>
     <p class="pay-quote" data-pay-quote data-prices="${esc(JSON.stringify(V.prices || null))}" data-scale="${V.scale === 2 ? 2 : 0}" aria-live="polite">${checkoutQuote(V, values.amount)}</p>` : ''}
   </fieldset>
-  <label>Show my name as <input type="text" name="supporter_name" maxlength="80" value="${esc(values.supporter_name || (viewer ? viewer.name || viewer.username || '' : ''))}"></label>
+  <p class="fine">Your OpenVibe username will appear unless you send anonymously.</p>
   <fieldset class="privacy"><legend>Privacy</legend>
     <label><input type="checkbox" name="anonymous" value="1"${values.anonymous ? ' checked' : ''}> Send anonymously <small>(everyone, ${esc(profile.display_name)} included, sees "Anonymous")</small></label>
     <label><input type="checkbox" name="hide_amount" value="1"${values.hide_amount ? ' checked' : ''}> Hide the amount <small>(${esc(profile.display_name)} still sees it; a goal bar still moves by it)</small></label>
@@ -349,7 +349,8 @@ ${page.supporters_messages ? wall || '<p>No public messages yet.</p>' : ''}
 }
 
 function receiptRow(i, as) {
-    const who = as === 'creator' ? esc(i.supporter_name || 'Someone') : `<a href="/@${esc(i.creator_handle || '')}">${esc(i.creator_name || 'creator')}</a>`;
+    const who = as === 'creator' ? esc(i.supporter_name || 'Someone')
+        : i.creator_subject ? `<a href="/u/${esc(i.creator_subject)}">${esc(i.creator_name || 'creator')}</a>` : 'creator';
     return `<tr${i.test ? ' class="test"' : ''}><td><a href="/receipts/${esc(i.id)}">${when(i.created_at)}</a></td><td>${who}</td><td>${esc(KIND_LABEL[i.kind])}${i.test ? ' <small>(simulation)</small>' : ''}</td><td class="num">${n(i.amount)}</td><td>${esc(PAY_LABEL[i.payment.state])}</td><td>${esc(DELIVERY_LABEL[i.delivery.state])}</td></tr>`;
 }
 
@@ -388,7 +389,7 @@ function receiptPage({ i, profile, as, cancelled }) {
     return `<h1>Receipt</h1>
 ${cancelled && i.payment.state === 'pending' ? '<p class="notice">Checkout was cancelled. Nothing was charged; you can start again from the creator\'s page.</p>' : ''}
 <dl class="receipt">
-  <dt>Creator</dt><dd>${profile ? `<a href="/@${esc(profile.handle)}">${esc(profile.display_name)}</a>` : 'unknown'}</dd>
+  <dt>Creator</dt><dd>${profile ? `<a href="/u/${esc(profile.creator_subject)}">${esc(profile.display_name)}</a>` : 'unknown'}</dd>
   <dt>From</dt><dd>${esc(i.supporter_name || 'Someone')}</dd>
   <dt>What</dt><dd>${esc(KIND_LABEL[i.kind])}${i.test ? ' (simulation, not charged, not counted)' : ''}</dd>
   ${privacyLine(i.privacy) ? `<dt>Privacy</dt><dd>${privacyLine(i.privacy)}</dd>` : ''}

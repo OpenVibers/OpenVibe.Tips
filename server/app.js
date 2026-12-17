@@ -66,7 +66,7 @@ function createApp(opts = {}) {
     // mounted, nothing sent). The key file is served at /<key>.txt and the profile change pings the
     // engines when a creator's public page appears, changes or goes away.
     const indexnow = opts.indexnow || createIndexNow({ host: config.baseUrl, key: config.indexnow.key, ...(fetchImpl ? { fetch: fetchImpl } : {}), log });
-    const domain = createDomain({ db, config, outbox, billing, adapters, valkey, now, log, indexnow, vip });
+    const domain = createDomain({ db, config, outbox, billing, adapters, valkey, now, log, indexnow, vip, fetchImpl });
     const apiAuth = createApiAuth({ config, keys, userAuth });
     const release = require('openvibe-shared/release').createRelease({ service: 'tips', root: path.join(__dirname, '..') });
     require('./web/layout').setRelease(release.release);
@@ -167,11 +167,32 @@ function createApp(opts = {}) {
         },
     }));
     const liveNow = opts.liveNow || require('./clients/live-now').createLiveNow({ config, fetchImpl: opts.fetchImpl, log });
-    // Old root creator links (and their .md twins) move to /@name with one 301. This sits before the agent
+    // Resolve only public GET/HEADs through a reservation. The link goes straight from its
+    // immutable owner to their current handle, never to another alias or a payment endpoint.
+    // Run before Markdown negotiation; share the lookup with HTML page rendering.
+    if (domain.accounts) app.use(async (req, res, next) => {
+        if (!['GET', 'HEAD'].includes(req.method)) return next();
+        const match = /^\/(@?)([A-Za-z0-9_.-]{1,40}?)(\/goals|\/supporters)?(\.md)?\/?$/.exec(req.path);
+        if (!match || (!match[1] && !domain.profiles.normalizeHandle(match[2]))) return next();
+        try {
+            const p = await domain.profiles.byHandle(db, match[2], { aliases: true });
+            const publicView = p && p.page_enabled && (match[3] !== '/supporters' || p.page.supporters_page);
+            const moved = p && (!match[1] || p.handle !== match[2]);
+            if (moved && publicView) {
+                const query = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
+                return res.set('Cache-Control', 'no-store').redirect(302, `/@${p.handle}${match[3] || ''}${match[4] || ''}${query}`);
+            }
+            // Never redirect or show a private owner's preview through a historical alias.
+            req.creatorProfile = p && p.handle === match[2].toLowerCase() ? p : null;
+            return next();
+        } catch (e) { return next(e); }
+    });
+    // Before cutover, old root creator links (and their .md twins) move to /@name with one 301. This sits before the agent
     // layer, which otherwise would sign /name.md with the old path as its canonical. Reserved names and
     // unknown handles fall through (404), and only GET/HEAD move.
     app.use(async (req, res, next) => {
         if (!['GET', 'HEAD'].includes(req.method)) return next();
+        if (domain.accounts) return next();
         const m = /^\/([^/@][^/]*)(\/goals|\/supporters)?(\.md)?$/.exec(req.path);
         if (!m) return next();
         const handle = domain.profiles.normalizeHandle(m[1]);
