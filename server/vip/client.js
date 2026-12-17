@@ -16,7 +16,7 @@
  * and no post text.
  */
 const { createVipClient, createVipCache } = require('openvibe-sdk/vip');
-const { serviceAuth } = require('openvibe-contracts');
+const { ids, serviceAuth } = require('openvibe-contracts');
 
 const AUDIENCE = 'openvibe.vip';
 const SCOPE = 'vip.entitlement.check';
@@ -47,7 +47,7 @@ function createVip(config, { fetchImpl = globalThis.fetch, now = () => Date.now(
 
     async function creator(subject) {
         const key = String(subject || '');
-        if (!key) return null;
+        if (!ids.isSubjectId('user', key)) return null;
         const hit = pages.get(key);
         const t = now();
         if (hit && hit.until > t) return hit.value;
@@ -55,14 +55,14 @@ function createVip(config, { fetchImpl = globalThis.fetch, now = () => Date.now(
         let value = null;
         try {
             const res = await fetchImpl(config.vip.url + '/api/v1/creators/' + encodeURIComponent(key), {
-                headers: { Accept: 'application/json', ...(await tokenClient.authHeaders()) },
+                redirect: 'error', headers: { Accept: 'application/json', ...(await tokenClient.authHeaders()) },
                 signal: AbortSignal.timeout(config.vip.timeoutMs),
             });
             const data = res.ok ? await res.json() : null;
-            if (data) {
+            if (data?.creator?.subject?.type === 'user' && data.creator.subject.id === key) {
                 const list = Array.isArray(data.plans) ? data.plans : [];
                 value = {
-                    username: data.creator && data.creator.username ? String(data.creator.username) : null,
+                    subject: key,
                     plans: list.map((p) => ({
                         id: String(p.id),
                         slug: p.slug ? String(p.slug) : null,
@@ -93,11 +93,11 @@ function createVip(config, { fetchImpl = globalThis.fetch, now = () => Date.now(
      */
     async function joinUrl(subject, needed) {
         const c = await creator(subject);
-        if (!c || !c.username) return null;
+        if (!c) return null;
         const min = Array.isArray(needed) && needed.length ? Math.min(...needed) : 1;
         const plan = c.plans.filter((p) => p.purchasable && p.tier && p.tier >= min).sort((a, b) => a.tier - b.tier)[0];
         if (!plan || !plan.slug) return null;
-        return config.vip.publicUrl + '/' + encodeURIComponent(c.username) + '#plan-' + encodeURIComponent(plan.slug);
+        return config.vip.publicUrl + '/u/' + encodeURIComponent(c.subject) + '#plan-' + encodeURIComponent(plan.slug);
     }
 
     /**

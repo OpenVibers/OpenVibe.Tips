@@ -69,7 +69,12 @@ function createDomain({ db, config, outbox, billing, adapters, valkey = null, no
     // The SDK's kick is async: a rejected relay-off throw would be an unhandled rejection on a floating call.
     ctx.outboxKick = () => { try { Promise.resolve(outbox.kick()).catch(() => {}); } catch { /* relay off */ } };
 
-    ctx.accounts = config.networkUsernames ? require('../clients/accounts').createAccounts({ config, fetchImpl }) : null;
+    const identity = require('../clients/accounts').createAccounts({ config, fetchImpl });
+    // Legacy reads still consult Network before the pre-reuse, public-only compatibility read.
+    ctx.legacyLink = identity.legacy;
+    ctx.legacyWriteLink = identity.legacyWrite;
+    ctx.requireTipRecipient = identity.requireAccount;
+    ctx.accounts = config.networkUsernames ? identity : null;
     ctx.profiles = createProfiles(ctx);
     ctx.sounds = createSounds(ctx);
     ctx.goals = createGoals(ctx);

@@ -39,12 +39,12 @@ const { createVibesScale } = require('../server/vibes-scale');
     const field = (html, name) => { const m = html.match(new RegExp(`name="${name}" value="([^"]*)"`)); return m ? m[1] : null; };
 
     await check('at par the creator page reads 1.00 Vibes and the tip form takes cents', async () => {
-        const page = await get('/@alex', viewer);
+        const page = await get(`/u/${alex.subject}`, viewer);
         assert.strictEqual(page.status, 200);
         assert.match(page.text, /<small>from \d+\.\d\d Vibes<\/small>/, 'the minimums at the scale');
         assert.match(page.text, /name="amount" min="0\.01" max="10000000" step="0\.01"/);
-        const form = { csrf: field(page.text, 'csrf'), idem: field(page.text, 'idem'), kind: 'tip', amount: '2.50', message: 'at par', pay_with: 'credit', supporter_name: 'Viewer' };
-        const r = await post('/@alex/tip', viewer, form);
+        const form = { creator_subject: field(page.text, 'creator_subject'), csrf: field(page.text, 'csrf'), idem: field(page.text, 'idem'), kind: 'tip', amount: '2.50', message: 'at par', pay_with: 'credit', supporter_name: 'Viewer' };
+        const r = await post(`/u/${alex.subject}/tip`, viewer, form);
         assert.strictEqual(r.status, 303, r.text.slice(0, 300));
         const id = r.headers.get('location').split('/').pop();
         assert.strictEqual((await domain.interactions.get(t.db, id)).amount, 250, '2.50 typed is 250 units');
@@ -75,7 +75,7 @@ const { createVibesScale } = require('../server/vibes-scale');
     await check('the API stays in units', async () => {
         const g = await t.call('POST', '/api/v1/goals', { user: alex, body: { title: 'New synth', target_amount: 5000 } });
         assert.ok(g.status === 201 || g.status === 200, JSON.stringify(g.body || g.json || g.text).slice(0, 200));
-        const page = await get('/@alex');
+        const page = await get(`/u/${alex.subject}`);
         assert.match(page.text, /0\.00 of 50\.00 Vibes|of 50\.00 Vibes/, '5000 units read 50.00');
     });
 

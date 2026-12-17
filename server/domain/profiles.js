@@ -6,14 +6,14 @@
  * legacy projection only. In Network mode every public projection comes from the
  * authority by subject, never a stored handle or a session token.
  *
- * page_enabled is the creator's switch for the public page at openvibe.tips/<handle>: while it is
+ * page_enabled is the creator's switch for the public page at openvibe.tips/u/<subject>: while it is
  * off the page answers 404 to everyone else and nothing about it is indexable.
  *
  * page_settings (JSON, `page` in the API) is what the public pages show, each supporter's own
  * privacy choices applying on top (privacy.js):
  *   goal_amounts         goal amounts (off: a goal shows its percentage only)
  *   goal_supporters      the latest supporters of each goal
- *   supporters_page      openvibe.tips/<handle>/supporters: the top supporters
+ *   supporters_page      openvibe.tips/u/<subject>/supporters: the top supporters
  *   supporters_amounts   each top supporter's total, and amounts in the recent list
  *   supporters_messages  recent public messages on the supporters page
  *
@@ -79,18 +79,37 @@ function createProfiles(ctx) {
         return (await project([row]))[0] || null;
     }
 
-    async function byHandle(q, h, options) {
+    async function byHandle(q, h) {
         if (!accounts) {
             const n = normalizeHandle(h);
             return n ? parse(await q.maybe(sql`SELECT * FROM creator_tip_profiles WHERE handle = ${n}`)) : null;
         }
-        const person = await accounts.active(h, options);
+        const person = await accounts.active(h);
         const row = person && await stored(q, person.creator_subject);
         return row ? { ...row, ...person } : null;
     }
 
+    // Only for the legacy, public read during a Network outage before first reuse.
+    // A duplicate, disabled page, marker, or invalid subject cannot be today's public holder.
+    async function legacyPublicRead(q, h) {
+        const key = normalizeHandle(h);
+        if (!key || ctx.config.legacyProfileStrict || accounts) return null;
+        const rows = await q.many(sql`SELECT * FROM creator_tip_profiles WHERE lower(handle) = ${key} LIMIT 2`);
+        if (rows.length !== 1 || rows[0].handle !== key || !rows[0].page_enabled || !ids.isSubjectId('user', rows[0].creator_subject)) return null;
+        return parse(rows[0]);
+    }
+
+    async function byWriteHandle(q, h) {
+        if (accounts) return byHandle(q, h);
+        const key = normalizeHandle(h);
+        const link = key && await ctx.legacyWriteLink(key);
+        const profile = link && await stored(q, link.creator_subject);
+        return profile?.handle === key ? profile : null;
+    }
+
     /** A complete usr_… id, or a current handle (with or without @). */
     const resolve = async (q, ref) => ids.isSubjectId('user', ref) ? bySubject(q, ref) : byHandle(q, ref);
+    const resolveForWrite = async (q, ref) => ids.isSubjectId('user', ref) ? bySubject(q, ref) : byWriteHandle(q, ref);
 
     /** A handle not held by another creator: the username, else username-<suffix of the subject>. */
     async function freeHandle(q, subject, username) {
@@ -232,9 +251,9 @@ function createProfiles(ctx) {
         const inx = ctx.indexnow;
         if (!inx || !inx.enabled) return;
         const visible = (before && before.page_enabled) || (after && after.page_enabled);
-        const handle = (after && after.handle) || (before && before.handle);
-        if (!visible || !handle) return;
-        inx.pingSoon([`${ctx.config.baseUrl}/@${handle}`, `${ctx.config.baseUrl}/sitemap.xml`]);
+        const subject = (after || before)?.creator_subject;
+        if (!visible || !ids.isSubjectId('user', subject)) return;
+        inx.pingSoon([`${ctx.config.baseUrl}/u/${subject}`, `${ctx.config.baseUrl}/sitemap.xml`]);
     }
 
     /** Public shape; `owner` adds the settings only the creator sees. */
@@ -243,7 +262,7 @@ function createProfiles(ctx) {
         const out = {
             ...(accounts ? { identity_version: p.identity_version } : {}),
             creator: { type: 'user', id: p.creator_subject }, handle: p.handle, display_name: p.display_name, avatar_url: p.avatar_url || null,
-            headline: p.headline || null, page_enabled: p.page_enabled, accepting: p.accepting, url: `${ctx.config.baseUrl}/@${p.handle}`,
+            headline: p.headline || null, page_enabled: p.page_enabled, accepting: p.accepting, url: `${ctx.config.baseUrl}/u/${p.creator_subject}`,
             minimums: {
                 tip: p.min_amount, paid_message: p.paid_message_min, tts: p.tts_enabled ? p.tts_min_amount : null,
                 media_request: p.media_requests_enabled ? p.media_request_min : null, sound: p.sounds_enabled ? Number(p.sound_min) : null,
@@ -255,7 +274,7 @@ function createProfiles(ctx) {
             // Other ways to support, paid outside OpenVibe (support-links.js): Tips builds each link.
             support_links: supportLinks.present(p.support_links),
             page: p.page,
-            supporters_url: p.page.supporters_page ? `${ctx.config.baseUrl}/@${p.handle}/supporters` : null,
+            supporters_url: p.page.supporters_page ? `${ctx.config.baseUrl}/u/${p.creator_subject}/supporters` : null,
             currency: 'vibes-bits',
         };
         if (owner) Object.assign(out, { filter: p.filter, revision: p.revision, created_at: p.created_at, updated_at: p.updated_at });
@@ -288,7 +307,7 @@ function createProfiles(ctx) {
         return out;
     }
 
-    return { bySubject, bySubjects, byHandle, resolve, project, ensure, update, present, normalizeHandle, filterOf, filtersOf };
+    return { bySubject, bySubjects, byHandle, byWriteHandle, legacyPublicRead, resolve, resolveForWrite, project, ensure, update, present, normalizeHandle, filterOf, filtersOf };
 }
 
 function safeUrl(u) {
