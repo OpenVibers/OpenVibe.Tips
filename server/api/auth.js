@@ -19,6 +19,7 @@
  * downgraded to anonymous.
  */
 const { capabilities, http, ids } = require('openvibe-contracts');
+const { label } = require('../clients/accounts');
 const { verifyService } = require('../network');
 
 const PRINCIPAL_SUB = /^(svc|app|mod):/;
@@ -36,7 +37,7 @@ function userPrincipal(claims) {
     const subject = ids.isSubjectId('user', claims.subject_id) ? claims.subject_id : null;
     if (!subject) return null;
     return {
-        kind: 'user', subject, username: claims.username || null, name: claims.display_name || claims.username || null,
+        kind: 'user', subject, username: claims.username || null, name: label(claims.username, claims.display_name),
         avatar: claims.avatar_url || null, role: claims.role || 'user',
     };
 }

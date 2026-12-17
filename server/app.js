@@ -28,6 +28,7 @@ const { openDb } = require('./db');
 const { createKeyProvider, createUserAuth } = require('./network');
 const { createBillingClient } = require('./billing-client');
 const { createVip } = require('./vip/client');
+const { LEGACY_READ_UNAVAILABLE } = require('./clients/accounts');
 const { createAdapters } = require('./delivery');
 const { createTipsOutbox } = require('./events/outbox');
 const { consumerRouter } = require('./events/consumer');
@@ -41,7 +42,7 @@ const { createSessionRoutes } = require('./web/session');
 const { createWebRoutes } = require('./web/routes');
 const { createLayout, assetVersion } = require('./web/layout');
 const pages = require('./web/pages');
-const { inputError } = require('./util');
+const { inputError, TipsError } = require('./util');
 const { createTipsReadiness, registerTipsGauges } = require('./observability');
 
 const VERSION = require('../package.json').version;
@@ -66,7 +67,7 @@ function createApp(opts = {}) {
     // mounted, nothing sent). The key file is served at /<key>.txt and the profile change pings the
     // engines when a creator's public page appears, changes or goes away.
     const indexnow = opts.indexnow || createIndexNow({ host: config.baseUrl, key: config.indexnow.key, ...(fetchImpl ? { fetch: fetchImpl } : {}), log });
-    const domain = createDomain({ db, config, outbox, billing, adapters, valkey, now, log, indexnow, vip });
+    const domain = createDomain({ db, config, outbox, billing, adapters, valkey, now, log, indexnow, vip, fetchImpl });
     const apiAuth = createApiAuth({ config, keys, userAuth });
     const release = require('openvibe-shared/release').createRelease({ service: 'tips', root: path.join(__dirname, '..') });
     require('./web/layout').setRelease(release.release);
@@ -167,21 +168,43 @@ function createApp(opts = {}) {
         },
     }));
     const liveNow = opts.liveNow || require('./clients/live-now').createLiveNow({ config, fetchImpl: opts.fetchImpl, log });
-    // Old root creator links (and their .md twins) move to /@name with one 301. This sits before the agent
-    // layer, which otherwise would sign /name.md with the old path as its canonical. Reserved names and
-    // unknown handles fall through (404), and only GET/HEAD move.
+    const agentPages = require('./agent-pages').createAgentPages({ domain, config, layout, liveNow });
+    const agent = require('openvibe-shared/agent-layer');
+    const unverified = (res) => res.status(503).type('text').send('The account could not be verified. Try again shortly.');
+    const notPublic = (res) => res.status(404).type('text').send('This creator page is unavailable.');
+    // Every legacy creator GET (including Markdown) could be a saved payment link.
+    // Network denials are final. Before first reuse only, an outage may show the
+    // existing local *public* page, in place, without a payment form or redirect.
     app.use(async (req, res, next) => {
-        if (!['GET', 'HEAD'].includes(req.method)) return next();
-        const m = /^\/([^/@][^/]*)(\/goals|\/supporters)?(\.md)?$/.exec(req.path);
-        if (!m) return next();
-        const handle = domain.profiles.normalizeHandle(m[1]);
-        if (!handle) return next();
-        let p;
-        try { p = await domain.profiles.byHandle(db, handle); } catch { return next(); }
-        if (!p) return next();
-        const q = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
-        res.set('Cache-Control', 'public, max-age=86400');   // a name's 301 lives a day in a browser, not for good (11-14)
-        return res.redirect(301, `/@${encodeURIComponent(p.handle)}${m[2] || ''}${m[3] || ''}${q}`);
+        if (!['GET', 'HEAD'].includes(req.method) || req.path === '/index.md') return next();
+        const match = /^\/(@?)([A-Za-z0-9_.-]{1,40}?)(\/goals|\/supporters)?(\.md)?\/?$/.exec(req.path);
+        if (!match || (!match[1] && !domain.profiles.normalizeHandle(match[2]))) return next();
+        res.set('Cache-Control', 'private, no-store');
+        try {
+            const link = await domain.legacyLink(match[2]);
+            if (link === LEGACY_READ_UNAVAILABLE) {
+                if (req.method !== 'GET' || match[3] || config.legacyProfileStrict || config.networkUsernames) return unverified(res);
+                const p = await domain.profiles.legacyPublicRead(db, match[2]);
+                const page = await agentPages.renderReadOnlyCreator(p);
+                if (!page) return unverified(res);
+                const markdown = match[4] || req.query.format === 'markdown'
+                    || (req.get('accept') && req.accepts(['html', 'text/markdown']) === 'text/markdown');
+                const canonical = layout.abs(`/u/${p.creator_subject}`);
+                const body = markdown ? agent.markdownTwin({ ...page, canonical }) : page.html;
+                res.vary('Accept').set('X-Robots-Tag', 'noindex, nofollow').status(200)
+                    .type(markdown ? 'text/markdown; charset=utf-8' : 'text/html; charset=utf-8');
+                return res.end(body);
+            }
+            const p = link && await domain.profiles.bySubject(db, link.creator_subject);
+            if (!p || !p.page_enabled || (match[3] === '/supporters' && !p.page.supporters_page)) {
+                return notPublic(res);
+            }
+            if (p.handle !== link.handle) {
+                return unverified(res);
+            }
+            const query = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
+            return res.redirect(302, `/u/${p.creator_subject}${match[3] || ''}${match[4] || ''}${query}`);
+        } catch (e) { return next(e); }
     });
     // The agent layer (openvibe-shared/agent-layer): /.well-known/agent.json and the Markdown twins of the
     // public pages (server/agent-pages.js). The pages keep their own routes — a signed-in viewer's tip form,
@@ -189,9 +212,9 @@ function createApp(opts = {}) {
     // mount; the pages advertise the twin themselves (web/layout.js and web/routes.js).
     const webRoutes = createWebRoutes({ domain, config, layout, userAuth, liveNow });
     const agentLayer = express();
-    require('openvibe-shared/agent-layer').mount(agentLayer, {
+    agent.mount(agentLayer, {
         descriptor: require('./agent-descriptor'),
-        render: require('./agent-pages').createAgentPages({ domain, config, layout, liveNow }).renderPublicPage,
+        render: agentPages.renderPublicPage,
     });
     app.use((req, res, next) => {
         const twin = req.path.endsWith('.md') || (req.query && req.query.format === 'markdown') || String(req.headers.accept || '').includes('text/markdown');
@@ -209,6 +232,11 @@ function createApp(opts = {}) {
     app.use((err, req, res, next) => {
         if (err && err.type === 'entity.parse.failed') return http.sendProblem(res, 400, 'request.malformed_json', { ctx: req.ov });
         if (err && err.type === 'entity.too.large') return http.sendProblem(res, 413, 'request.too_large', { ctx: req.ov });
+        if (err instanceof TipsError && err.code === 'tips.identity_unavailable' && !res.headersSent) {
+            res.set('Cache-Control', 'private, no-store');
+            if (req.path.startsWith('/api/')) return http.sendProblem(res, 503, err.code, { ctx: req.ov });
+            return res.status(503).type('text').send('The account could not be verified. Try again shortly.');
+        }
         const refused = inputError(err);
         if (refused && !res.headersSent) {
             if (req.path.startsWith('/api/')) return http.sendProblem(res, 422, refused.code, { detail: refused.detail, ctx: req.ov });

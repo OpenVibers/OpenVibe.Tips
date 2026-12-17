@@ -10,6 +10,8 @@
  */
 const TTL_MS = 60_000;
 const TIMEOUT_MS = 2_000;
+const { label } = require('./accounts');
+const { ids } = require('openvibe-contracts');
 const MAX = 8;
 
 const str = (v, max) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
@@ -23,9 +25,11 @@ function createLiveNow({ config, fetchImpl = globalThis.fetch, now = () => Date.
             .sort((a, b) => (Number(b.viewer_count) || 0) - (Number(a.viewer_count) || 0))
             .slice(0, MAX)
             .map((s) => ({
-                username: String(s.username), name: str(s.display_name, 60) || String(s.username), title: str(s.title, 120),
+                username: String(s.username), name: label(String(s.username), s.display_name), title: str(s.title, 120),
                 category: str(s.chosen_category || s.category, 40), viewers: Math.max(0, Number(s.viewer_count) || 0),
-                started_at: str(s.started_at, 40), url: `${config.liveUrl}/@${encodeURIComponent(String(s.username))}`,
+                started_at: str(s.started_at, 40),
+                // No verified Network binding from Live: show the stream, not a guessed channel.
+                url: ids.isSubjectId('user', s.creator_subject_id) ? `${config.liveUrl}/u/${s.creator_subject_id}` : null,
             }));
     }
 

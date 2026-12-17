@@ -44,7 +44,8 @@ const { boot, check, done } = require('./helpers/app');
             [`${id}:paid_message`, 'donation', true, true, pm.highlight_seconds, 'hello chat']);
         assert.strictEqual(pm.status, 'delivered');
         assert.ok(chat.events.some((e) => e.key === `${id}:paid_message:alert`));
-        assert.strictEqual(t.network.resolves.length, 1, 'the room is remembered');
+        assert.strictEqual(t.network.resolves.filter((u) => u.includes(encodeURIComponent(alex.subject))).length, 1, 'the room is remembered');
+        assert.strictEqual(t.network.resolves.filter((u) => u.includes('legacy_username=alex')).length, 2, 'each name-addressed payment verifies its recipient');
     });
 
     await check('TTS: the donation line, then a tts line Chat reads aloud with the filtered text and the voice', async () => {
