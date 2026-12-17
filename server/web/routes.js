@@ -9,13 +9,13 @@
  *   GET  /receipts, /receipts/:id   the signed-in supporter's receipts (a creator may open theirs too)
  *   GET  /receipts/export           the supporter's tips as a JSON download
  *   GET|POST /receipts/erase        erase the supporter's data from their tips (confirmation, anti-forgery token)
- *   GET  /:handle                   creator page: goals + tip form (indexable only when the page is on)
- *   GET  /:handle/goals             goals (as the creator chose to show them)
- *   GET  /:handle/supporters        top supporters and recent public messages, when the creator shows them
+ *   GET  /u/:subject               creator page: goals + tip form (indexable only when the page is on)
+ *   GET  /u/:subject/goals         goals (as the creator chose to show them)
+ *   GET  /u/:subject/supporters    top supporters and recent public messages, when the creator shows them
  *   GET  /moderate/:handle          paid messages to review (the creator and their moderators)
  *   POST /moderate/:handle/:id/hide|restore
  *   GET|POST /moderate/invite/:token   accept a moderator invitation (show-once link, never logged by nginx)
- *   POST /:handle/tip               the no-JS tip form → Billing (credit or checkout)
+ *   POST /u/:subject/tip           the no-JS tip form → Billing (credit or checkout)
  *   GET  /overlay/:token            the overlay page for OBS (token = scoped, revocable, never a cookie)
  *   GET  /overlay/:token/events     SSE: alerts and goal updates (Last-Event-ID resumes/replays)
  *   GET  /overlay/:token/state      JSON: active goals and recent alerts (read-only, for other overlay clients)
@@ -30,6 +30,7 @@ const seo = require('openvibe-shared/seo');
 const HOME_DESCRIPTION = 'Tip the creators you watch: paid messages, text-to-speech, media requests and sounds, with goals and alert overlays for OBS on any streaming app.';
 const express = require('express');
 const { sql } = require('openvibe-sdk/db');
+const { ids } = require('openvibe-contracts');
 const { TipsError } = require('../util');
 const { viewerMiddleware, ACCESS_COOKIE } = require('./session');
 const { asyncRouter } = require('./async-router');
@@ -69,7 +70,7 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
     // llms.txt, llms-full.txt) and the agent twins carry no viewer's state and stay public.
     const html = (res, body, status = 200, extraHeaders = {}) => res.status(status).set({
         'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'private, no-cache',
+        'Cache-Control': res.req.params.subject ? 'private, no-store' : 'private, no-cache',
         Vary: 'Cookie',
         ...extraHeaders,
     }).send(body);
@@ -108,7 +109,7 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
         // Each creator's first active goal: its title and percent only (a public goal bar shows both, amounts or not).
         const creators = await Promise.all((await profiles.project(rows)).map(async (p) => {
             const [goal] = await goals.presentMany(db, (await goals.list(db, p.creator_subject, { status: 'active' })).slice(0, 1));
-            return { handle: p.handle, display_name: p.display_name, avatar_url: p.avatar_url, headline: p.headline, goal: goal ? { title: goal.title, percent: goal.percent } : null };
+            return { creator_subject: p.creator_subject, handle: p.handle, display_name: p.display_name, avatar_url: p.avatar_url, headline: p.headline, goal: goal ? { title: goal.title, percent: goal.percent } : null };
         }));
         // What the site is, for search engines (WebSite + WebPage, as the other OpenVibe homes say it), and the questions.
         const jsonLd = [
@@ -136,7 +137,7 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
             // Public pages only. Never hydrate every account just to serve the sitemap index.
             // Each child map is one PK range + one bounded Network batch (including under churn).
             const start = req.query.start;
-            if (start !== undefined && !require('openvibe-contracts').ids.isSubjectId('user', start)) return notFound(req, res);
+            if (start !== undefined && !ids.isSubjectId('user', start)) return notFound(req, res);
             const range = await db.many(sql`SELECT creator_subject, updated_at FROM creator_tip_profiles
                 WHERE page_enabled AND creator_subject >= ${start || ''} ORDER BY creator_subject LIMIT 501`);
             if (!start && range.length > 500) {
@@ -148,9 +149,9 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
                 return res.type('application/xml').set('Cache-Control', 'no-store').send(seo.sitemapIndexXml(maps));
             }
             rows = await profiles.project(range.slice(0, 500));
-        } else rows = await db.many(sql`SELECT handle, updated_at FROM creator_tip_profiles WHERE page_enabled ORDER BY handle`);
+        } else rows = await db.many(sql`SELECT creator_subject, updated_at FROM creator_tip_profiles WHERE page_enabled ORDER BY handle`);
         // 12-15 (the owner: "anything not offered to search engines is offered"): the update log is indexed and was in no sitemap.
-        const urls = [{ loc: `${config.baseUrl}/`, lastmod: BOOT_AT }, { loc: `${config.baseUrl}/updates`, lastmod: BOOT_AT }, ...rows.map((p) => ({ loc: `${config.baseUrl}/@${p.handle}`, lastmod: p.updated_at }))];
+        const urls = [{ loc: `${config.baseUrl}/`, lastmod: BOOT_AT }, { loc: `${config.baseUrl}/updates`, lastmod: BOOT_AT }, ...rows.map((p) => ({ loc: `${config.baseUrl}/u/${p.creator_subject}`, lastmod: p.updated_at }))];
         res.type('application/xml').set('Cache-Control', domain.accounts ? 'no-store' : cache.htmlHeaders({ maxAge: 900 })).send(seo.sitemapXml(urls));
     });
     // /llms.txt (llmstxt.org): a plain-markdown map of the site for language-model crawlers.
@@ -181,7 +182,7 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
     r.get('/llms-full.txt', async (req, res) => {
         const rows = domain.accounts
             ? await profiles.project(await db.many(sql`SELECT creator_subject FROM creator_tip_profiles WHERE page_enabled ORDER BY updated_at DESC LIMIT 500`))
-            : await db.many(sql`SELECT handle, display_name FROM creator_tip_profiles WHERE page_enabled ORDER BY handle`);
+            : await db.many(sql`SELECT creator_subject, handle, display_name FROM creator_tip_profiles WHERE page_enabled ORDER BY handle`);
         const legalSite = { id: 'tips', service: 'tips', host: 'openvibe.tips', name: SITE_NAME, profile: 'ugc' };
         res.type('text/plain').set('Cache-Control', domain.accounts ? 'no-store' : cache.htmlHeaders({ maxAge: 3600 })).send(seo.llmsFull({
             site: { name: SITE_NAME, url: config.baseUrl },
@@ -195,7 +196,7 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
                 ] },
                 { title: 'Creator pages', pages: rows.map((c) => ({
                     title: `${c.display_name} on OpenVibe.Tips`,
-                    url: `/@${c.handle}`,
+                    url: `/u/${c.creator_subject}`,
                     text: `The public support page of ${c.display_name} (@${c.handle}): their goals and a tip form that works without JavaScript. Tips settle through OpenVibe Billing and the overlay alerts belong to the creator. The goals page and, only when the creator switches it on, the supporters page are public too.`,
                 })) },
                 { title: 'Legal', pages: legal.PATHS.map((p) => ({
@@ -555,7 +556,7 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
         return res.redirect(303, `/moderate/${encodeURIComponent(p.handle)}?done=${req.params.act === 'hide' ? 'Hidden' : 'Shown'}`);
     });
 
-    // ── Creator pages (last: /:handle catches everything else) ──
+    // ── Creator pages ──
     const providers = config.billing.providers;
     /**
      * The signed-in person's Vibes, beside "My Vibes balance" (UI note #516, 12-11: the form paid from a balance it never
@@ -577,22 +578,18 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
             return v && /^\d{1,15}$/.test(String(v.amount)) ? { amount: String(v.amount), scale: Number(v.scale) || 0 } : null;
         } catch { return null; }
     }
-    // An external integration can bookmark the immutable account instead of a mutable handle.
-    r.get('/u/:subject', withViewer, async (req, res) => {
-        const p = await profiles.bySubject(db, req.params.subject);
-        if (!p || !p.page_enabled) return notFound(req, res);
-        const query = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
-        return res.set('Cache-Control', 'no-store').redirect(302, `/@${encodeURIComponent(p.handle)}${query}`);
-    });
-
-    const pageProfile = async (req) => Object.hasOwn(req, 'creatorProfile')
-        ? req.creatorProfile : profiles.byHandle(db, req.params.handle);
+    // Subject links render in place. A redirect back to a handle would allow a
+    // saved final URL (or a reassignment between requests) to change recipients.
+    async function pageProfile(req) {
+        if (Object.hasOwn(req, 'creatorProfile')) return req.creatorProfile;
+        const { subject } = req.params;
+        return ids.isSubjectId('user', subject) ? profiles.bySubject(db, subject) : null;
+    }
 
     async function creatorView(req, res, { values, error, status = 200 } = {}) {
         const p = await pageProfile(req);
         const owner = !!(p && req.viewer && req.viewer.subject === p.creator_subject);
         if (!p || (!p.page_enabled && !owner)) return notFound(req, res);
-        if (p.handle !== String(req.params.handle) && !domain.accounts) return res.set('Cache-Control', 'public, max-age=86400').redirect(301, `/@${encodeURIComponent(p.handle)}`);   // Name → the one canonical /@name
         // The page shows what the public sees, for the creator too (a preview); the dashboard has the rest.
         const list = await goals.publicGoals(db, await goals.list(db, p.creator_subject), p);
         // The members-only posts: the title and the tier are public, the text only for a member of a
@@ -601,31 +598,28 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
         const posts = await domain.posts.view({ creatorSubject: p.creator_subject, memberSubject: req.viewer ? req.viewer.subject : null, plans: vipCreator ? vipCreator.plans : [], owner });
         for (const post of posts) post.join_url = post.unlocked ? null : await domain.vip.joinUrl(p.creator_subject, post.tiers);
         const csrf = req.viewer ? csrfFor(req.viewer.subject) : '';
-        const jsonLd = p.page_enabled ? [{ '@context': 'https://schema.org', '@type': 'ProfilePage', name: p.display_name, url: `${config.baseUrl}/@${p.handle}`, mainEntity: { '@type': 'Person', name: p.display_name, alternateName: p.handle, image: p.avatar_url || undefined } }] : [];
+        const jsonLd = p.page_enabled ? [{ '@context': 'https://schema.org', '@type': 'ProfilePage', name: p.display_name, url: `${config.baseUrl}/u/${p.creator_subject}`, mainEntity: { '@type': 'Person', name: p.display_name, alternateName: p.handle, image: p.avatar_url || undefined } }] : [];
         return html(res, pageFor(req, {
-            title: `Support ${p.display_name}`, active: 'creator', canonicalPath: `/@${p.handle}`,
+            title: `Support ${p.display_name}`, active: 'creator', canonicalPath: `/u/${p.creator_subject}`,
             description: p.headline || `Tip ${p.display_name} on OpenVibe.Tips: tips, goals, paid messages${p.tts_enabled ? ', text-to-speech' : ''}${p.media_requests_enabled ? ', media requests' : ''}.`,
             robots: p.page_enabled ? 'index,follow' : 'noindex,nofollow', ogImage: p.avatar_url || undefined, jsonLd,
             body: pages.creatorPage({ vibesHave: req.viewer ? await vibesOf(req) : null, profile: p, goals: list, viewer: req.viewer, csrf, idem: idem(), values, providers, error, ownerPreview: !p.page_enabled, sounds: p.sounds_enabled ? await sounds.list(db, p.creator_subject) : [], posts }),
         }), status, p.page_enabled ? {} : { 'X-Robots-Tag': 'noindex, nofollow' });
     }
-    // The canonical creator addresses: /@<handle>. The root /<handle> forms are kept only as 301s from the old
-    // links (and the reserved list only guards that old space); new links, canonicals, the sitemap and IndexNow
-    // all use /@.
-    r.get('/@:handle', withViewer, async (req, res, next) => (domain.accounts || profiles.normalizeHandle(req.params.handle) ? await creatorView(req, res) : next()));
-    r.get('/@:handle/goals', withViewer, async (req, res, next) => {
+    r.get('/u/:subject', withViewer, async (req, res) => creatorView(req, res));
+    r.get('/u/:subject/goals', withViewer, async (req, res) => {
         const p = await pageProfile(req);
-        if (!p) return next();
+        if (!p) return notFound(req, res);
         const owner = req.viewer && req.viewer.subject === p.creator_subject;
         if (!p.page_enabled && !owner) return notFound(req, res);
         return html(res, pageFor(req, {
-            title: `${p.display_name} — goals`, canonicalPath: `/@${p.handle}/goals`, robots: p.page_enabled ? 'index,follow' : 'noindex,nofollow',
+            title: `${p.display_name} — goals`, canonicalPath: `/u/${p.creator_subject}/goals`, robots: p.page_enabled ? 'index,follow' : 'noindex,nofollow',
             body: pages.goalsPage({ profile: p, goals: await goals.publicGoals(db, await goals.list(db, p.creator_subject), p) }),
         }));
     });
-    r.get('/@:handle/supporters', withViewer, async (req, res, next) => {
+    r.get('/u/:subject/supporters', withViewer, async (req, res) => {
         const p = await pageProfile(req);
-        if (!p) return next();
+        if (!p) return notFound(req, res);
         const owner = req.viewer && req.viewer.subject === p.creator_subject;
         // Off unless the creator shows it; the creator gets a preview while it is off.
         if ((!p.page_enabled || !p.page.supporters_page) && !owner) return notFound(req, res);
@@ -634,45 +628,24 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
         const recent = recentRows ? recentRows.map((v) => (p.page.supporters_amounts ? v : { ...v, amount: null })) : null;
         const indexable = p.page_enabled && p.page.supporters_page;
         return html(res, pageFor(req, {
-            title: `${p.display_name} — supporters`, canonicalPath: `/@${p.handle}/supporters`, robots: indexable ? 'index,follow' : 'noindex,nofollow',
+            title: `${p.display_name} — supporters`, canonicalPath: `/u/${p.creator_subject}/supporters`, robots: indexable ? 'index,follow' : 'noindex,nofollow',
             body: pages.supportersPage({ profile: p, leaderboard, recent }),
         }), 200, indexable ? {} : { 'X-Robots-Tag': 'noindex, nofollow' });
     });
 
-    // Old root links, for the 301 window: /name → /@name (query kept). A name that is not a creator is still a
-    // 404; the reserved names never redirect because normalizeHandle refuses them.
-    const legacy = (suffix) => async (req, res, next) => {
-        if (domain.accounts) return next(); // already resolved before the Markdown layer
-        const handle = profiles.normalizeHandle(req.params.handle);
-        if (!handle) return next();
-        const p = await profiles.byHandle(db, handle);
-        if (!p) return next();
-        const q = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
-        res.set('Cache-Control', 'public, max-age=86400');   // a name's 301 lives a day in a browser, not for good (11-14)
-        return res.redirect(301, `/@${encodeURIComponent(p.handle)}${suffix}${q}`);
-    };
-    r.get('/:handle', withViewer, legacy(''));
-    r.get('/:handle/goals', withViewer, legacy('/goals'));
-    r.get('/:handle/supporters', withViewer, legacy('/supporters'));
-    // Old in-flight tip forms: 308 keeps the method and body while moving them to the canonical address.
-    r.post('/:handle/tip', withViewer, async (req, res, next) => {
-        if (String(req.params.handle).startsWith('@')) return next();   // the canonical /@:handle/tip route below
-        if (domain.accounts) return res.status(409).set('Cache-Control', 'no-store').send('Reopen the current creator page and confirm the recipient before sending.');
-        const handle = profiles.normalizeHandle(req.params.handle);
-        if (!handle) return next();
-        const p = await profiles.byHandle(db, handle);
-        if (!p) return next();
-        return res.redirect(308, `/@${encodeURIComponent(p.handle)}/tip`);
-    });
+    // Never replay a name-addressed payment at another URL. Even a browser
+    // holding an old 308 must reopen a form bound to a verified subject.
+    r.post('/:handle/tip', (_req, res) => res.status(409).set('Cache-Control', 'no-store')
+        .send('Reopen the current creator page and confirm the recipient before sending.'));
 
-    r.post('/@:handle/tip', withViewer, form, async (req, res, next) => {
-        const p = await profiles.byHandle(db, req.params.handle);
-        if (!p) return next();
-        if (!req.viewer) return res.redirect(303, `/auth/login?next=${encodeURIComponent(`/@${p.handle}`)}`);
+    r.post('/u/:subject/tip', withViewer, form, async (req, res) => {
+        const p = await pageProfile(req);
+        if (!p) return notFound(req, res);
         const b = req.body || {};
-        if ((domain.accounts || b.creator_subject !== undefined) && b.creator_subject !== p.creator_subject) {
+        if (b.creator_subject !== p.creator_subject) {
             return res.status(409).set('Cache-Control', 'no-store').send('The recipient changed or the form expired. Check the creator and open a new form.');
         }
+        if (!req.viewer) return res.redirect(303, `/auth/login?next=${encodeURIComponent(`/u/${p.creator_subject}`)}`);
         req.creatorProfile = p; // Error redisplays keep form data bound to this account.
         const values = {
             kind: b.kind, amount: b.amount, message: b.message, tts_text: b.tts_text, tts_voice: b.tts_voice, media_url: b.media_url, sound_id: b.sound_id, goal_id: b.goal_id, pay_with: b.pay_with,

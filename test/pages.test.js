@@ -31,23 +31,23 @@ const { boot, check, done } = require('./helpers/app');
         assert.match(r.text, /<meta name="ov-release"/);
         assert.match(r.text, /id="ov-footer"|class="ovf/);
         assert.match(r.text, /<script type="application\/ld\+json">[^<]*"@type":"WebSite"[^<]*"name":"OpenVibe.Tips"/, 'the home says what the site is (JSON-LD)');
-        assert.match(r.text, /href="\/@alex"/);
+        assert.ok(r.text.includes(`href="/u/${alex.subject}"`));
         assert.ok(r.text.includes('class="muted">@alex</span>'), 'the creator card names the handle by its @address');
-        assert.ok(!r.text.includes('href="/@bob"'), 'switched-off pages are not listed');
+        assert.ok(!r.text.includes(`href="/u/${bob.subject}"`), 'switched-off pages are not listed');
         // The home opens with the showcase kit (openvibe-shared/showcase): one h1 (the hero), the kit's sheet, the
         // pricing from the real defaults, and the creators list still below it.
         assert.ok(r.text.includes('class="sc-hero') && r.text.includes('class="sc-tiers"'), 'hero and pricing');
         assert.match(r.text, /<link rel="stylesheet" href="\/shared\/showcase\.css\?v=[^"]+">/);
         assert.strictEqual((r.text.match(/<h1[\s>]/g) || []).length, 1, 'one h1');
         assert.ok(r.text.indexOf('class="sc-hero') < r.text.indexOf('id="creators"'), 'the creators follow the showcase');
-        assert.ok(!(await get('/@alex')).text.includes('showcase.css'), 'only the home links the kit');
+        assert.ok(!(await get(`/u/${alex.subject}`)).text.includes('showcase.css'), 'only the home links the kit');
     });
 
     await check('a Media avatar is asked for the width the page draws; an already sized URL is left alone', async () => {
         const obj = 'https://openvibe.media/o/med_01M644DY8BFX4H7MTRKPGG052R';
         await t.db.exec(`UPDATE creator_tip_profiles SET avatar_url = '${obj}' WHERE handle = 'alex'`);
         assert.ok((await get('/')).text.includes(`<img src="${obj}?w=96" alt="" width="40" height="40" loading="lazy">`), 'the 40 px creator card asks for 96');
-        assert.ok((await get('/@alex')).text.includes(`<img class="avatar" src="${obj}?w=320" alt="" width="96" height="96">`), 'the 96 px creator page head asks for 320');
+        assert.ok((await get(`/u/${alex.subject}`)).text.includes(`<img class="avatar" src="${obj}?w=320" alt="" width="96" height="96">`), 'the 96 px creator page head asks for 320');
         await t.db.exec(`UPDATE creator_tip_profiles SET avatar_url = '${obj}?w=64' WHERE handle = 'alex'`);
         const sized = await get('/');
         assert.ok(sized.text.includes(`src="${obj}?w=64"`), 'the URL is used as stored');
@@ -64,7 +64,7 @@ const { boot, check, done } = require('./helpers/app');
     });
 
     await check('every page carries the boost marker and script, and the navbar signs in back to the current page', async () => {
-        for (const [p, u] of [['/', null], ['/@alex', viewer], ['/dashboard', alex], ['/receipts', viewer], ['/updates', alex]]) {
+        for (const [p, u] of [['/', null], [`/u/${alex.subject}`, viewer], ['/dashboard', alex], ['/receipts', viewer], ['/updates', alex]]) {
             const r = await get(p, u);
             assert.strictEqual(r.status, 200, p);
             assert.match(r.text, /<meta name="ov-boost" content="tips@[^"]+">/, p);
@@ -75,21 +75,21 @@ const { boot, check, done } = require('./helpers/app');
 
     await check('creator page: indexable when on, goals and a no-JS tip form', async () => {
         // UI note #516 (12-11): paying from your Vibes says how many you have; signed out, no number.
-        assert.match((await get('/@alex', viewer)).text, /My Vibes balance <small class="pay-have">\(you have 400 Vibes\)<\/small>/);
-        assert.ok(!(await get('/@alex')).text.includes('pay-have'), 'signed out: no balance');
-        const r = await get('/@alex');
+        assert.match((await get(`/u/${alex.subject}`, viewer)).text, /My Vibes balance <small class="pay-have">\(you have 400 Vibes\)<\/small>/);
+        assert.ok(!(await get(`/u/${alex.subject}`)).text.includes('pay-have'), 'signed out: no balance');
+        const r = await get(`/u/${alex.subject}`);
         assert.strictEqual(r.status, 200);
         assert.match(r.text, /<meta name="robots" content="index,follow">/);
-        assert.match(r.text, /<link rel="canonical" href="http:\/\/tips\.test\/@alex">/);
+        assert.ok(r.text.includes(`<link rel="canonical" href="http://tips.test/u/${alex.subject}">`));
         assert.match(r.text, /New synth/);
-        assert.match(r.text, /<form class="card tip-form" method="post" action="\/@alex\/tip">/);
+        assert.ok(r.text.includes(`<form class="card tip-form" method="post" action="/u/${alex.subject}/tip">`));
         assert.match(r.text, /Sign in to send/);
         assert.match(r.text, /Late-night synth streams/);
         assert.match(r.text, /"@type":"ProfilePage"/);
         const legacy = await get('/alex?from=old');
-        assert.deepStrictEqual([legacy.status, legacy.headers.get('location')], [301, '/@alex?from=old']);
-        assert.strictEqual(legacy.headers.get('cache-control'), 'public, max-age=86400', 'a name\'s 301 lives a day in a browser, not for good (11-14)');
-        assert.deepStrictEqual([(await get('/ALEX')).status, (await get('/ALEX')).headers.get('location')], [301, '/@alex']);
+        assert.deepStrictEqual([legacy.status, legacy.headers.get('location')], [302, `/u/${alex.subject}?from=old`]);
+        assert.match(legacy.headers.get('cache-control'), /no-store/);
+        assert.deepStrictEqual([(await get('/ALEX')).status, (await get('/ALEX')).headers.get('location')], [302, `/u/${alex.subject}`]);
         assert.strictEqual((await get('/nobody-here')).status, 404);
     });
 
@@ -114,19 +114,19 @@ const { boot, check, done } = require('./helpers/app');
         assert.match(home.text, /<main id="main" class="page page-wide">/, "the home is the wide page");
         assert.match(home.text, /OpenVibeFooter\.init\(window\.__OV_PAGE\.footer\)/);
 
-        const creator = await get('/@alex');
+        const creator = await get(`/u/${alex.subject}`);
         const creatorHead = creator.text.slice(0, creator.text.indexOf('</head>'));
-        assert.match(creatorHead, /<link rel="canonical" href="http:\/\/tips\.test\/@alex">/);
+        assert.ok(creatorHead.includes(`<link rel="canonical" href="http://tips.test/u/${alex.subject}">`));
         assert.match(creatorHead, /<script type="application\/ld\+json">\{[^<]*"@type":"ProfilePage"/);
     });
 
     await check('a switched-off page: 404 + noindex for everyone else; a noindex preview for its creator', async () => {
-        const anon = await get('/@bob');
+        const anon = await get(`/u/${bob.subject}`);
         assert.strictEqual(anon.status, 404);
         assert.match(anon.text, /noindex/);
-        const other = await get('/@bob', viewer);
+        const other = await get(`/u/${bob.subject}`, viewer);
         assert.strictEqual(other.status, 404);
-        const own = await get('/@bob', bob);
+        const own = await get(`/u/${bob.subject}`, bob);
         assert.strictEqual(own.status, 200);
         assert.match(own.text, /<meta name="robots" content="noindex,nofollow">/);
         assert.match(own.headers.get('x-robots-tag'), /noindex/);
@@ -146,11 +146,11 @@ const { boot, check, done } = require('./helpers/app');
         assert.strictEqual(sm.status, 200);
         assert.match(sm.headers.get('content-type'), /^application\/xml/);
         assert.match(sm.text, /<loc>http:\/\/tips\.test\/<\/loc>/, 'the sitemap lists the home URL');
-        assert.match(sm.text, /<loc>http:\/\/tips\.test\/@alex<\/loc>/);
+        assert.ok(sm.text.includes(`<loc>http://tips.test/u/${alex.subject}</loc>`));
         assert.match(sm.text, /<loc>http:\/\/tips\.test\/updates<\/loc>/, 'the update log (12-15)');
         assert.ok(!sm.text.includes('<loc>http://tips.test/alex</loc>'), 'the old root form is not a sitemap page');
         assert.match(sm.text, /<lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/, 'every url carries a real lastmod');
-        assert.ok(!sm.text.includes('/@bob<'));
+        assert.ok(!sm.text.includes(`/u/${bob.subject}<`));
         const llms = await get('/llms.txt');
         assert.strictEqual(llms.status, 200);
         assert.match(llms.headers.get('content-type'), /^text\/plain/);
@@ -172,22 +172,22 @@ const { boot, check, done } = require('./helpers/app');
         assert.match(full.headers.get('content-type'), /^text\/plain/);
         assert.match(full.text, /^# /, 'llms-full.txt starts with the same markdown heading');
         assert.match(full.text, /URL: http:\/\/tips\.test\/\n/, 'llms-full.txt contains the home URL');
-        assert.match(full.text, /URL: http:\/\/tips\.test\/@alex\n/, 'llms-full.txt contains the switched-on creator page');
-        assert.ok(!full.text.includes('/@bob'), 'llms-full.txt never lists a switched-off page');
+        assert.ok(full.text.includes(`URL: http://tips.test/u/${alex.subject}\n`), 'llms-full.txt contains the switched-on creator page');
+        assert.ok(!full.text.includes(`/u/${bob.subject}`), 'llms-full.txt never lists a switched-off page');
         assert.ok(!/(?:URL: http:\/\/tips\.test\/)(?:dashboard|receipts|overlay|moderate|auth|api)/.test(full.text), 'llms-full.txt lists no signed-in page');
         assert.ok(Buffer.byteLength(full.text) < 512 * 1024, 'llms-full.txt stays under 512 KiB');
     });
 
     await check('tipping without JavaScript: sign-in first, then a form post settles and lands on the receipt', async () => {
-        const anon = await post('/@alex/tip', null, { amount: '10' });
+        const anon = await post(`/u/${alex.subject}/tip`, null, { creator_subject: alex.subject, amount: '10' });
         assert.strictEqual(anon.status, 303);
-        assert.match(anon.headers.get('location'), /^\/auth\/login\?next=%2F%40alex/);
-        const page = await get('/@alex', viewer);
+        assert.strictEqual(anon.headers.get('location'), `/auth/login?next=%2Fu%2F${alex.subject}`);
+        const page = await get(`/u/${alex.subject}`, viewer);
         const csrf = field(page.text, 'csrf');
         const idem = field(page.text, 'idem');
         assert.ok(csrf && idem);
-        const form = { csrf, idem, kind: 'tip', amount: '25', message: 'no js needed', pay_with: 'credit', supporter_name: 'Viewer' };
-        const r = await post('/@alex/tip', viewer, form);
+        const form = { csrf, idem, creator_subject: field(page.text, 'creator_subject'), kind: 'tip', amount: '25', message: 'no js needed', pay_with: 'credit', supporter_name: 'Viewer' };
+        const r = await post(`/u/${alex.subject}/tip`, viewer, form);
         assert.strictEqual(r.status, 303, r.text.slice(0, 300));
         const loc = r.headers.get('location');
         assert.match(loc, /^\/receipts\/tint_/);
@@ -195,7 +195,7 @@ const { boot, check, done } = require('./helpers/app');
         assert.strictEqual((await domain.interactions.get(t.db, id)).payment_state, 'settled');
         // Double submit (same form nonce): the same interaction, no second transfer.
         const before = billing.transfers().length;
-        const again = await post('/@alex/tip', viewer, form);
+        const again = await post(`/u/${alex.subject}/tip`, viewer, form);
         assert.strictEqual(again.headers.get('location'), loc);
         assert.strictEqual(billing.transfers().length, before);
         const receipt = await get(loc, viewer);
@@ -209,10 +209,10 @@ const { boot, check, done } = require('./helpers/app');
     });
 
     await check('a forged cross-site form (no valid token) is refused', async () => {
-        const r = await post('/@alex/tip', viewer, { csrf: 'forged', idem: 'form-abcdefghijkl', amount: '10' });
+        const r = await post(`/u/${alex.subject}/tip`, viewer, { creator_subject: alex.subject, csrf: 'forged', idem: 'form-abcdefghijkl', amount: '10' });
         assert.strictEqual(r.status, 403);
-        const other = await get('/@alex', bob);
-        const r2 = await post('/@alex/tip', viewer, { csrf: field(other.text, 'csrf'), idem: 'form-abcdefghijkm', amount: '10' });
+        const other = await get(`/u/${alex.subject}`, bob);
+        const r2 = await post(`/u/${alex.subject}/tip`, viewer, { creator_subject: alex.subject, csrf: field(other.text, 'csrf'), idem: 'form-abcdefghijkm', amount: '10' });
         assert.strictEqual(r2.status, 403, 'a token minted for someone else does not work');
         const d = await post('/dashboard/profile', alex, { csrf: 'nope', page_enabled: '0' });
         assert.strictEqual(d.status, 403);
@@ -220,11 +220,11 @@ const { boot, check, done } = require('./helpers/app');
     });
 
     await check('the form reports Billing\'s refusal in words; checkout redirects to the provider', async () => {
-        const page = await get('/@alex', viewer);
-        const low = await post('/@alex/tip', viewer, { csrf: field(page.text, 'csrf'), idem: 'form-low-balance-1', amount: '99999', pay_with: 'credit' });
+        const page = await get(`/u/${alex.subject}`, viewer);
+        const low = await post(`/u/${alex.subject}/tip`, viewer, { creator_subject: alex.subject, csrf: field(page.text, 'csrf'), idem: 'form-low-balance-1', amount: '99999', pay_with: 'credit' });
         assert.strictEqual(low.status, 409);
         assert.match(low.text, /balance is too low/);
-        const co = await post('/@alex/tip', viewer, { csrf: field(page.text, 'csrf'), idem: 'form-checkout-0001', amount: '200', pay_with: 'checkout', provider: 'stripe' });
+        const co = await post(`/u/${alex.subject}/tip`, viewer, { creator_subject: alex.subject, csrf: field(page.text, 'csrf'), idem: 'form-checkout-0001', amount: '200', pay_with: 'checkout', provider: 'stripe' });
         assert.strictEqual(co.status, 303);
         assert.match(co.headers.get('location'), /^https:\/\/checkout\.stripe\.test\//);
     });
@@ -252,13 +252,13 @@ const { boot, check, done } = require('./helpers/app');
         const off = await post('/dashboard/profile', alex, { csrf, idem: 'x', accepting: '1', revision: String((await domain.profiles.byHandle(t.db, 'alex')).revision) });
         assert.strictEqual(off.status, 303);
         assert.strictEqual((await domain.profiles.byHandle(t.db, 'alex')).page_enabled, false, 'an unchecked box switches the page off');
-        assert.strictEqual((await get('/@alex')).status, 404);
-        assert.strictEqual((await get('/alex')).status, 301, 'the switched-off page\'s old root link still moves to its one address');
+        assert.strictEqual((await get(`/u/${alex.subject}`)).status, 404);
+        assert.strictEqual((await get('/alex')).status, 404, 'a hidden page does not disclose a subject redirect');
     });
 
     await check('copy rules: no pricing claims ("free", "$0", "no ads") on any page', async () => {
         await t.call('PATCH', '/api/v1/profiles/me', { user: alex, body: { page_enabled: true } });
-        for (const [p, u] of [['/', null], ['/@alex', viewer], ['/@alex/goals', null], ['/dashboard', alex], ['/receipts', viewer]]) {
+        for (const [p, u] of [['/', null], [`/u/${alex.subject}`, viewer], [`/u/${alex.subject}/goals`, null], ['/dashboard', alex], ['/receipts', viewer]]) {
             const r = await get(p, u);
             const visible = r.text.replace(/<style[\s\S]*?<\/style>/g, '').replace(/<script[\s\S]*?<\/script>/g, '');
             assert.ok(!COPY.test(visible), `${p} has forbidden copy: ${(visible.match(COPY) || [])[0]}`);

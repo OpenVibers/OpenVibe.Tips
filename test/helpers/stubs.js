@@ -70,9 +70,13 @@ async function startNetwork() {
         return jwt.sign({ sub: String(u.networkId || ++n), subject_id: u.subject, username: u.username, display_name: u.display_name || u.username, role: u.role || 'user' },
             privatePem, { algorithm: 'RS256', issuer, expiresIn: '1h' });
     }
+    const linkOwners = new Map();
     function newUser(username, liveId) {
         const subject = ids.newId('user');
         if (liveId != null) legacy[String(liveId)] = { subject, username };
+        const key = username.toLowerCase();
+        // A second issuer makes a historical link ambiguous, even if the name is current.
+        linkOwners.set(key, linkOwners.has(key) ? null : subject);
         return { subject, username, display_name: username[0].toUpperCase() + username.slice(1) };
     }
 
@@ -132,7 +136,14 @@ async function startNetwork() {
             if (!v.ok) return send(res, 401, { code: v.code });
             if (!(v.claims.cap || []).includes('identity.subject.resolve')) return send(res, 403, { code: 'capability.denied' });
             resolves.push(req.url);
-            const subject = new URL(req.url, 'http://x').searchParams.get('subject_id');
+            const params = new URL(req.url, 'http://x').searchParams;
+            if (params.has('legacy_username')) {
+                const current = params.get('legacy_username');
+                const id = linkOwners.get(current);
+                if (!id) return send(res, 404, { code: 'identity.subject_not_found' });
+                return send(res, 200, { network_id: 1, subject_id: id, current, renamed: false, legacy_link: true });
+            }
+            const subject = params.get('subject_id');
             const liveIds = Object.keys(legacy).filter((id) => legacy[id].subject === subject);
             if (!liveIds.length) return send(res, 404, { code: 'identity.subject_not_found' });
             return send(res, 200, { subject: { type: 'user', id: subject }, legacy_ids: liveIds.map((id) => ({ source_system: 'live', source_type: 'user', source_id: id })) });
@@ -357,7 +368,7 @@ async function startVip() {
                 state.creatorCalls.push(ref);
                 const c = state.creators.get(ref);
                 if (!c) return send(404, { code: 'vip.creator_not_found' });
-                return send(200, { creator: { username: c.username }, plans: c.plans || [] });
+                return send(200, { creator: { username: c.username, subject: c.subject || { type: 'user', id: ref } }, plans: c.plans || [] });
             }
             return send(404, { code: 'not_found' });
         });

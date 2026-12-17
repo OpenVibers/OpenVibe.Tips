@@ -6,13 +6,26 @@ const assert = require('node:assert/strict');
 const { boot, check, done } = require('./helpers/app');
 
 (async () => {
-    const people = new Map(), aliases = new Map(), calls = [];
+    const people = new Map(), aliases = new Map(), calls = [], reused = new Set();
     let mode = 'ok';
     const save = (u, username, display_name, identity_version = 1, more = {}) => {
         people.set(u.subject, { subject: { type: 'user', id: u.subject }, username, display_name, identity_version, ...more });
     };
     const fetchImpl = async (url, init = {}) => {
         const path = new URL(url).pathname;
+        if (path === '/internal/identity/resolve') {
+            assert.equal(init.method, 'GET');
+            assert.equal(init.redirect, 'error');
+            assert.match(init.headers.Authorization, /^Bearer /);
+            const key = new URL(url).searchParams.get('legacy_username');
+            const p = [...people.values()].find((x) => x.username === key) || people.get(aliases.get(key));
+            if (mode === 'offline') return new Response('', { status: 503 });
+            if (mode === 'old') return new Response('', { status: 400 });
+            if (!p || p.deleted || p.banned || reused.has(key)) return new Response('', { status: 404 });
+            const current = mode === 'changed' ? 'changed' : p.username;
+            return Response.json({ network_id: 1, subject_id: p.subject.id, current, renamed: key !== current,
+                ...(mode === 'unmarked' ? {} : { legacy_link: true }) });
+        }
         if (path === '/internal/identity/resolve-batch') {
             assert.match(init.headers.Authorization, /^Bearer /);
             const { subject_ids } = JSON.parse(init.body);
@@ -47,6 +60,7 @@ const { boot, check, done } = require('./helpers/app');
     });
     const field = (html, name) => html.match(new RegExp(`name="${name}" value="([^"]*)"`))?.[1];
     t.billing.fund(fan.subject, 10_000);
+    const stable = `/u/${owner.subject}`;
     let form;
     await check('a pre-cutover profile stays attached to its subject; new pages bind a recipient and have no name override', async () => {
         await t.db.exec("INSERT INTO creator_tip_profiles (creator_subject, handle, display_name, page_enabled, created_at, updated_at) VALUES ($1, 'oldname', 'Unrelated', TRUE, now(), now())", [owner.subject]);
@@ -54,9 +68,16 @@ const { boot, check, done } = require('./helpers/app');
         assert.equal(r.status, 200, r.text);
         assert.equal(r.json.profile.display_name, 'OldName');
         assert.equal(r.json.profile.creator.id, owner.subject);
-        const page = await get('/@oldname', fan);
+        assert.equal(r.json.profile.url, `http://tips.test${stable}`);
+        assert.equal((await get('/@oldname', fan)).headers.get('location'), stable);
+        const page = await get(stable, fan);
         assert.equal(page.status, 200);
+        assert.match(page.headers.get('cache-control'), /no-store/);
+        assert.equal(page.headers.get('location'), null);
         const html = await page.text();
+        assert.ok(html.includes(`action="${stable}/tip"`));
+        assert.ok(html.includes(`href="https://openvibe.live${stable}"`));
+        assert.ok(html.includes(`href="${stable}/goals"`));
         assert.doesNotMatch(html, /name="supporter_name"|Unrelated/);
         form = { kind: 'tip', amount: '100', csrf: field(html, 'csrf'), idem: field(html, 'idem'), creator_subject: field(html, 'creator_subject') };
         assert.equal(form.creator_subject, owner.subject);
@@ -69,15 +90,20 @@ const { boot, check, done } = require('./helpers/app');
         aliases.set('oldname', owner.subject);
         save(owner, 'alexdev', 'AlexDev', 3);
         aliases.set('middle', owner.subject);
-        for (const start of ['/@oldname', '/oldname', '/@AlExDeV', '/@middle', `/u/${owner.subject}`]) {
+        for (const start of ['/@oldname', '/oldname', '/@AlExDeV', '/@middle']) {
             const r = await get(start + '?via=network');
             assert.equal(r.status, 302, start);
-            assert.equal(r.headers.get('location'), '/@alexdev?via=network');
+            assert.equal(r.headers.get('location'), `${stable}?via=network`);
             assert.match(r.headers.get('cache-control'), /no-store/);
         }
-        assert.equal((await get('/@oldname/goals.md')).headers.get('location'), '/@alexdev/goals.md');
+        assert.equal((await get('/@oldname/goals.md')).headers.get('location'), `${stable}/goals.md`);
+        assert.equal((await get(`${stable}/goals.md`)).status, 200);
+        assert.equal((await get('/@oldname/supporters')).status, 404);
+        const head = await fetch(t.base + '/@middle', { method: 'HEAD', redirect: 'manual' });
+        assert.equal(head.status, 302);
+        assert.equal(head.headers.get('location'), stable);
         assert.equal((await read('oldname')).status, 404);
-        assert.equal((await get('/@oldname/tip', fan, form)).status, 404);
+        assert.equal((await get('/@oldname/tip', fan, form)).status, 409);
         const stale = await enable({ ...owner, display_name: 'Unrelated' });
         assert.equal(stale.status, 200, stale.text);
         assert.equal(stale.json.profile.handle, 'alexdev');
@@ -89,11 +115,29 @@ const { boot, check, done } = require('./helpers/app');
     });
     await check('reassignment cannot steal a page, old payment form or API checkout; one batch labels the public list', async () => {
         save(other, 'oldname', 'Unrelated', 2);
+        reused.add('oldname');
         const opened = await enable(other);
         assert.equal(opened.status, 200, opened.text);
         assert.equal(opened.json.profile.display_name, 'oldname');
         assert.equal((await read('oldname')).json.profile.creator.id, other.subject);
         assert.equal((await read(owner.subject)).json.profile.handle, 'alexdev');
+        for (const old of ['/@oldname', '/OldName', '/oldname.md', '/@oldname/goals.md', '/@oldname?format=markdown']) {
+            const r = await get(old);
+            assert.equal(r.status, 404, old);
+            assert.match(r.headers.get('cache-control'), /no-store/);
+            assert.equal(r.headers.get('location'), null);
+            assert.ok(!(await r.text()).includes(other.subject));
+        }
+        const direct = await get(stable, fan);
+        assert.equal(direct.status, 200);
+        assert.match(direct.headers.get('cache-control'), /no-store/);
+        const html = await direct.text();
+        assert.equal(field(html, 'creator_subject'), owner.subject);
+        assert.ok(html.includes(`action="${stable}/tip"`));
+        assert.ok(html.includes('AlexDev') && !html.includes(other.subject));
+        assert.equal((await get(`${stable}/tip`, fan, { ...form, creator_subject: other.subject })).status, 409);
+        assert.equal((await get(`${stable}/tip`, fan, { ...form, creator_subject: '' })).status, 409);
+        assert.equal((await get('/@oldname/tip', null, form)).status, 409);
         assert.equal((await get('/@oldname/tip', fan, form)).status, 409);
         assert.equal((await get('/@oldname/tip', fan, { ...form, creator_subject: '' })).status, 409);
         assert.equal((await t.call('POST', '/api/v1/checkout', { user: fan, body: { creator: 'oldname', amount: 15 } })).status, 422);
@@ -101,11 +145,12 @@ const { boot, check, done } = require('./helpers/app');
         const before = calls.length;
         const home = await (await get('/')).text();
         assert.match(home, /AlexDev/);
+        assert.ok(home.includes(`href="${stable}"`) && home.includes(`href="/u/${other.subject}"`));
         assert.doesNotMatch(home, /Unrelated|~usr_/);
         assert.equal(calls.length, before + 1);
         assert.equal(calls.at(-1).length, 2);
         const sitemap = await (await get('/sitemap.xml')).text();
-        assert.match(sitemap, /\/@alexdev/);
+        assert.ok(sitemap.includes(`http://tips.test${stable}</loc>`));
         assert.doesNotMatch(sitemap, /~usr_/);
     });
     await check('fresh payment uses only the selected subject and the current capitalization, including idempotent retry', async () => {
@@ -120,13 +165,58 @@ const { boot, check, done } = require('./helpers/app');
         assert.equal(stored.supporter_name, 'NewFan');
         assert.equal((await send()).json.interaction.id, stored.id);
         assert.equal(t.billing.transfers().length, 1);
+        for (const path of ['/receipts', `/receipts/${stored.id}`]) {
+            const receipt = await get(path, fan);
+            assert.equal(receipt.status, 200);
+            const html = await receipt.text();
+            assert.ok(html.includes(`href="${stable}"`), path);
+            assert.ok(!html.includes(`href="/u/${other.subject}"`), path);
+        }
+    });
+    await check('a saved subject form still pays A after reassignment and never replays at B', async () => {
+        const send = () => get(`${stable}/tip`, fan, { ...form, pay_with: 'credit' });
+        const paid = await send();
+        assert.equal(paid.status, 303);
+        const location = paid.headers.get('location');
+        assert.match(location, /^\/receipts\/tint_/);
+        assert.equal((await send()).headers.get('location'), location);
+        const stored = await t.domain.interactions.get(t.db, location.split('/').pop());
+        assert.equal(stored.creator_subject, owner.subject);
+        assert.deepEqual(t.billing.transfers().map((x) => x.body.to.id), [owner.subject, owner.subject]);
+    });
+    await check('rolling the projection flag back cannot re-enable a stored name as a payment route', async () => {
+        const cold = await boot({ db: t.db, share: t, env: { TIPS_NETWORK_USERNAMES: 'off' },
+            appOpts: { fetchImpl, liveNow: { list: async () => [] } } });
+        try {
+            for (const path of ['/@oldname', '/oldname', '/@oldname.md']) {
+                const r = await fetch(cold.base + path, { redirect: 'manual' });
+                assert.equal(r.status, 404);
+                assert.match(r.headers.get('cache-control'), /no-store/);
+                assert.equal(r.headers.get('location'), null);
+            }
+            const stale = await fetch(cold.base + '/@oldname/tip', { method: 'POST', body: new URLSearchParams(form), redirect: 'manual' });
+            assert.equal(stale.status, 409);
+            assert.equal(stale.headers.get('location'), null);
+            assert.equal(t.billing.transfers().length, 2);
+        } finally { await cold.close(); }
     });
     await check('unavailable authority, mismatched subject, account tombstones and hidden pages cannot fall back to local names', async () => {
-        mode = 'offline';
+        for (mode of ['old', 'unmarked', 'changed', 'offline']) {
+            const legacy = await get('/@middle');
+            assert.equal(legacy.status, 503, mode);
+            assert.equal(legacy.headers.get('location'), null);
+            assert.match(legacy.headers.get('cache-control'), /no-store/);
+        }
+        const unavailable = await get(stable);
+        assert.equal(unavailable.status, 503);
+        assert.match(unavailable.headers.get('cache-control'), /no-store/);
+        assert.equal((await get(`${stable}/tip`, fan, form)).status, 503);
+        assert.equal(t.billing.transfers().length, 2);
         assert.equal((await read('oldname')).status, 503);
         assert.equal((await read(owner.subject)).status, 503);
         mode = 'wrong';
         assert.equal((await read(owner.subject)).status, 503);
+        assert.equal((await get(stable)).status, 503);
         mode = 'ok';
         save(owner, 'alexdev', 'AlexDev', 4, { deleted: true });
         assert.equal((await read(owner.subject)).status, 404);
@@ -153,7 +243,8 @@ const { boot, check, done } = require('./helpers/app');
         const pages = await Promise.all(items.map(async (item) => (await get(item[1])).text()));
         assert.equal(calls.length, before + 2);
         assert.ok(calls.slice(before).every((batch) => batch.length <= 500));
-        assert.equal(new Set([...pages.join('').matchAll(/\/@creator(\d+)</g)].map((m) => m[1])).size, subjects.length);
+        const listed = new Set([...pages.join('').matchAll(/\/u\/(usr_[A-Z0-9]+)</g)].map((m) => m[1]));
+        assert.deepEqual(listed, new Set([...subjects, other.subject]));
     });
     await t.close();
     done();

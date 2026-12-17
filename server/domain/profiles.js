@@ -6,14 +6,14 @@
  * legacy projection only. In Network mode every public projection comes from the
  * authority by subject, never a stored handle or a session token.
  *
- * page_enabled is the creator's switch for the public page at openvibe.tips/<handle>: while it is
+ * page_enabled is the creator's switch for the public page at openvibe.tips/u/<subject>: while it is
  * off the page answers 404 to everyone else and nothing about it is indexable.
  *
  * page_settings (JSON, `page` in the API) is what the public pages show, each supporter's own
  * privacy choices applying on top (privacy.js):
  *   goal_amounts         goal amounts (off: a goal shows its percentage only)
  *   goal_supporters      the latest supporters of each goal
- *   supporters_page      openvibe.tips/<handle>/supporters: the top supporters
+ *   supporters_page      openvibe.tips/u/<subject>/supporters: the top supporters
  *   supporters_amounts   each top supporter's total, and amounts in the recent list
  *   supporters_messages  recent public messages on the supporters page
  *
@@ -79,12 +79,12 @@ function createProfiles(ctx) {
         return (await project([row]))[0] || null;
     }
 
-    async function byHandle(q, h, options) {
+    async function byHandle(q, h) {
         if (!accounts) {
             const n = normalizeHandle(h);
             return n ? parse(await q.maybe(sql`SELECT * FROM creator_tip_profiles WHERE handle = ${n}`)) : null;
         }
-        const person = await accounts.active(h, options);
+        const person = await accounts.active(h);
         const row = person && await stored(q, person.creator_subject);
         return row ? { ...row, ...person } : null;
     }
@@ -232,9 +232,9 @@ function createProfiles(ctx) {
         const inx = ctx.indexnow;
         if (!inx || !inx.enabled) return;
         const visible = (before && before.page_enabled) || (after && after.page_enabled);
-        const handle = (after && after.handle) || (before && before.handle);
-        if (!visible || !handle) return;
-        inx.pingSoon([`${ctx.config.baseUrl}/@${handle}`, `${ctx.config.baseUrl}/sitemap.xml`]);
+        const subject = (after || before)?.creator_subject;
+        if (!visible || !ids.isSubjectId('user', subject)) return;
+        inx.pingSoon([`${ctx.config.baseUrl}/u/${subject}`, `${ctx.config.baseUrl}/sitemap.xml`]);
     }
 
     /** Public shape; `owner` adds the settings only the creator sees. */
@@ -243,7 +243,7 @@ function createProfiles(ctx) {
         const out = {
             ...(accounts ? { identity_version: p.identity_version } : {}),
             creator: { type: 'user', id: p.creator_subject }, handle: p.handle, display_name: p.display_name, avatar_url: p.avatar_url || null,
-            headline: p.headline || null, page_enabled: p.page_enabled, accepting: p.accepting, url: `${ctx.config.baseUrl}/@${p.handle}`,
+            headline: p.headline || null, page_enabled: p.page_enabled, accepting: p.accepting, url: `${ctx.config.baseUrl}/u/${p.creator_subject}`,
             minimums: {
                 tip: p.min_amount, paid_message: p.paid_message_min, tts: p.tts_enabled ? p.tts_min_amount : null,
                 media_request: p.media_requests_enabled ? p.media_request_min : null, sound: p.sounds_enabled ? Number(p.sound_min) : null,
@@ -255,7 +255,7 @@ function createProfiles(ctx) {
             // Other ways to support, paid outside OpenVibe (support-links.js): Tips builds each link.
             support_links: supportLinks.present(p.support_links),
             page: p.page,
-            supporters_url: p.page.supporters_page ? `${ctx.config.baseUrl}/@${p.handle}/supporters` : null,
+            supporters_url: p.page.supporters_page ? `${ctx.config.baseUrl}/u/${p.creator_subject}/supporters` : null,
             currency: 'vibes-bits',
         };
         if (owner) Object.assign(out, { filter: p.filter, revision: p.revision, created_at: p.created_at, updated_at: p.updated_at });

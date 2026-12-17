@@ -236,7 +236,7 @@ nobody.
 
 **What the creator's public pages show** is theirs to choose (`page` on the profile, the dashboard's
 *Public pages*): goal amounts or the percentage only, each goal's latest supporters, and a supporters
-page (`/<handle>/supporters`, off by default) with the top supporters, their totals and recent public
+page (`/u/<subject>/supporters`, off by default) with the top supporters, their totals and recent public
 messages. The leaderboard counts only tips whose supporter kept both name and amount public.
 
 **Export and erasure.** `GET /me/export` (and `/receipts/export`) downloads everything Tips holds about a
@@ -369,7 +369,7 @@ plans). The title and the tiers are public; the text is served only to a member 
 - **Every HTML answer is private.** A shared cache (Cloudflare) stores by URL and ignores `Vary`, `Cookie`
   and `Authorization` (the 10-15 Media leak), and these pages carry the viewer's own state: the footer
   shows who is signed in, and a member's creator page carries the text of the posts they may read. So
-  every page answers `Cache-Control: private, no-cache` with `Vary: Cookie`. The machine-readable pages
+  pages vary by cookie and use `private, no-cache` or, on creator pages, `private, no-store`. The machine-readable pages
   (`robots.txt`, `sitemap.xml`, `llms.txt`, `llms-full.txt`) and the agent twins carry no viewer's state
   and stay public; the API answers `no-store`.
 - **The creator** writes and hides their posts in the dashboard (`/dashboard`, `POST /dashboard/posts`) and always
@@ -382,13 +382,16 @@ plans). The title and the tiers are public; the text is served only to a member 
 
 `/` (who is live on OpenVibe, the creators who switched their page on with their first active goal, what a supporter can
 send, what a creator gets, the services a creator can link, how it works, what it costs, six questions with their
-FAQPage JSON-LD; a section with nothing to show is left out) · `/<handle>` (goals + tip form posting to checkout; `index,follow` only when the creator switched the
-page on, otherwise 404 for everyone else and a `noindex` preview for the creator) · `/<handle>/goals` ·
-`/<handle>/supporters` (when the creator shows it) · `/receipts`, `/receipts/:id` (payment and delivery
+FAQPage JSON-LD; a section with nothing to show is left out) · `/u/<subject>` (goals + tip form posting to checkout; `index,follow` only when the creator switched the
+page on, otherwise 404 for everyone else and a `noindex` preview for the creator) · `/u/<subject>/goals` ·
+`/u/<subject>/supporters` (when the creator shows it) · `/receipts`, `/receipts/:id` (payment and delivery
 shown separately, with the privacy chosen), `/receipts/export`, `/receipts/erase` · `/moderate/<handle>`
 (the creator and their moderators), `/moderate/invite/<secret>` · `/dashboard` (page settings, public pages, moderation,
 goals, overlay links shown once, alert settings, simulation, totals, recent tips, overlay deliveries) ·
 `/robots.txt`, `/sitemap.xml` (switched-on pages only) · `/release.json` · `/terms`, `/privacy`, `/dmca`.
+Creator links and tip forms use the original Network user subject, never a name. Older `/@name` and
+`/name` links require Network's authenticated reuse check, even with the projection flag off.
+See [the deployment order and rollback notes](docs/network-usernames.md).
 Signed-in forms carry an HMAC anti-forgery token and a per-render nonce. OpenVibe Frame: Network
 `navbar.js`, `openvibe-shared` app icon, SSR footer and `<noscript>` navigation.
 

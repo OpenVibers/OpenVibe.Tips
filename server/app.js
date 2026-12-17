@@ -41,7 +41,7 @@ const { createSessionRoutes } = require('./web/session');
 const { createWebRoutes } = require('./web/routes');
 const { createLayout, assetVersion } = require('./web/layout');
 const pages = require('./web/pages');
-const { inputError } = require('./util');
+const { inputError, TipsError } = require('./util');
 const { createTipsReadiness, registerTipsGauges } = require('./observability');
 
 const VERSION = require('../package.json').version;
@@ -167,42 +167,25 @@ function createApp(opts = {}) {
         },
     }));
     const liveNow = opts.liveNow || require('./clients/live-now').createLiveNow({ config, fetchImpl: opts.fetchImpl, log });
-    // Resolve only public GET/HEADs through a reservation. The link goes straight from its
-    // immutable owner to their current handle, never to another alias or a payment endpoint.
-    // Run before Markdown negotiation; share the lookup with HTML page rendering.
-    if (domain.accounts) app.use(async (req, res, next) => {
-        if (!['GET', 'HEAD'].includes(req.method)) return next();
+    // Every legacy creator GET (including Markdown) could be a saved payment link.
+    // Never use discovery or a local handle here, even if the projection flag is off.
+    app.use(async (req, res, next) => {
+        if (!['GET', 'HEAD'].includes(req.method) || req.path === '/index.md') return next();
         const match = /^\/(@?)([A-Za-z0-9_.-]{1,40}?)(\/goals|\/supporters)?(\.md)?\/?$/.exec(req.path);
         if (!match || (!match[1] && !domain.profiles.normalizeHandle(match[2]))) return next();
+        res.set('Cache-Control', 'private, no-store');
         try {
-            const p = await domain.profiles.byHandle(db, match[2], { aliases: true });
-            const publicView = p && p.page_enabled && (match[3] !== '/supporters' || p.page.supporters_page);
-            const moved = p && (!match[1] || p.handle !== match[2]);
-            if (moved && publicView) {
-                const query = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
-                return res.set('Cache-Control', 'no-store').redirect(302, `/@${p.handle}${match[3] || ''}${match[4] || ''}${query}`);
+            const link = await domain.legacyLink(match[2]);
+            const p = link && await domain.profiles.bySubject(db, link.creator_subject);
+            if (!p || !p.page_enabled || (match[3] === '/supporters' && !p.page.supporters_page)) {
+                return res.status(404).type('text').send('This creator page is unavailable.');
             }
-            // Never redirect or show a private owner's preview through a historical alias.
-            req.creatorProfile = p && p.handle === match[2].toLowerCase() ? p : null;
-            return next();
+            if (p.handle !== link.handle) {
+                return res.status(503).type('text').send('The account could not be verified. Try again shortly.');
+            }
+            const query = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
+            return res.redirect(302, `/u/${p.creator_subject}${match[3] || ''}${match[4] || ''}${query}`);
         } catch (e) { return next(e); }
-    });
-    // Before cutover, old root creator links (and their .md twins) move to /@name with one 301. This sits before the agent
-    // layer, which otherwise would sign /name.md with the old path as its canonical. Reserved names and
-    // unknown handles fall through (404), and only GET/HEAD move.
-    app.use(async (req, res, next) => {
-        if (!['GET', 'HEAD'].includes(req.method)) return next();
-        if (domain.accounts) return next();
-        const m = /^\/([^/@][^/]*)(\/goals|\/supporters)?(\.md)?$/.exec(req.path);
-        if (!m) return next();
-        const handle = domain.profiles.normalizeHandle(m[1]);
-        if (!handle) return next();
-        let p;
-        try { p = await domain.profiles.byHandle(db, handle); } catch { return next(); }
-        if (!p) return next();
-        const q = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
-        res.set('Cache-Control', 'public, max-age=86400');   // a name's 301 lives a day in a browser, not for good (11-14)
-        return res.redirect(301, `/@${encodeURIComponent(p.handle)}${m[2] || ''}${m[3] || ''}${q}`);
     });
     // The agent layer (openvibe-shared/agent-layer): /.well-known/agent.json and the Markdown twins of the
     // public pages (server/agent-pages.js). The pages keep their own routes — a signed-in viewer's tip form,
@@ -230,6 +213,11 @@ function createApp(opts = {}) {
     app.use((err, req, res, next) => {
         if (err && err.type === 'entity.parse.failed') return http.sendProblem(res, 400, 'request.malformed_json', { ctx: req.ov });
         if (err && err.type === 'entity.too.large') return http.sendProblem(res, 413, 'request.too_large', { ctx: req.ov });
+        if (err instanceof TipsError && err.code === 'tips.identity_unavailable' && !res.headersSent) {
+            res.set('Cache-Control', 'private, no-store');
+            if (req.path.startsWith('/api/')) return http.sendProblem(res, 503, err.code, { ctx: req.ov });
+            return res.status(503).type('text').send('The account could not be verified. Try again shortly.');
+        }
         const refused = inputError(err);
         if (refused && !res.headersSent) {
             if (req.path.startsWith('/api/')) return http.sendProblem(res, 422, refused.code, { detail: refused.detail, ctx: req.ov });

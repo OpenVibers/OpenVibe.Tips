@@ -69,7 +69,10 @@ function createDomain({ db, config, outbox, billing, adapters, valkey = null, no
     // The SDK's kick is async: a rejected relay-off throw would be an unhandled rejection on a floating call.
     ctx.outboxKick = () => { try { Promise.resolve(outbox.kick()).catch(() => {}); } catch { /* relay off */ } };
 
-    ctx.accounts = config.networkUsernames ? require('../clients/accounts').createAccounts({ config, fetchImpl }) : null;
+    const identity = require('../clients/accounts').createAccounts({ config, fetchImpl });
+    // A flag rollback must not restore routing by mutable handle for old links.
+    ctx.legacyLink = identity.legacy;
+    ctx.accounts = config.networkUsernames ? identity : null;
     ctx.profiles = createProfiles(ctx);
     ctx.sounds = createSounds(ctx);
     ctx.goals = createGoals(ctx);

@@ -36,7 +36,7 @@ function createAccounts({ config, fetchImpl = globalThis.fetch }) {
     const base = config.network.internalUrl;
     let tokens;
 
-    async function active(name, { aliases = false } = {}) {
+    async function active(name) {
         const key = lookupKey(name);
         if (!key) return null;
         let res, body;
@@ -48,25 +48,46 @@ function createAccounts({ config, fetchImpl = globalThis.fetch }) {
             if (res.status === 200) body = await res.json();
         } catch { return unavailable(); }
         if (!body || typeof body.renamed !== 'boolean' || body.renamed !== (key !== body.current)) return unavailable();
-        if (body.renamed && !aliases) return null;
+        if (body.renamed) return null;
         return account(body.subject_id, body.current, body.display_name, body.identity_version);
     }
 
-    async function batch(subject_ids, retry = true) {
+    // Both reads require the same service grant. Never follow redirects with a service token.
+    async function resolve(path, init, retry = true) {
         let res, body;
         try {
             tokens ||= serviceAuth.createTokenClient({
                 tokenUrl: `${base}/oauth/token`, clientId: config.oauth.clientId, clientSecret: config.oauth.clientSecret,
                 audience: config.network.audience, scope: 'identity.subject.resolve', fetchImpl,
             });
-            res = await fetchImpl(`${base}/internal/identity/resolve-batch`, {
-                method: 'POST', redirect: 'error', signal: AbortSignal.timeout(3000),
+            res = await fetchImpl(`${base}/internal/identity/${path}`, {
+                ...init, redirect: 'error', signal: AbortSignal.timeout(3000),
                 headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(await tokens.authHeaders()) },
-                body: JSON.stringify({ subject_ids }),
             });
             if (res.status === 200) body = await res.json();
         } catch { return unavailable(); }
-        if (res.status === 401 && retry) { tokens.invalidate(); return batch(subject_ids, false); }
+        if (res.status === 401 && retry) { tokens.invalidate(); return resolve(path, init, false); }
+        if (res.status === 404 && init.method === 'GET') return null;
+        if (!body || typeof body !== 'object') return unavailable();
+        return body;
+    }
+
+    // A historical link is not a search. Only Network can attest that the name
+    // has never belonged to another subject; a current-name answer is insufficient.
+    async function legacy(name) {
+        const key = lookupKey(name);
+        if (!key) return null;
+        const body = await resolve(`resolve?legacy_username=${encodeURIComponent(key)}`, { method: 'GET' });
+        if (!body) return null;
+        if (body.legacy_link !== true || !Number.isSafeInteger(body.network_id) || body.network_id < 1
+            || !ids.isSubjectId('user', body.subject_id)
+            || !body.current || body.current !== lookupKey(body.current)
+            || body.renamed !== (key !== body.current)) return unavailable();
+        return { creator_subject: body.subject_id, handle: body.current };
+    }
+
+    async function batch(subject_ids) {
+        const body = await resolve('resolve-batch', { method: 'POST', body: JSON.stringify({ subject_ids }) });
         if (!body || !body.results || typeof body.results !== 'object') return unavailable();
         return body.results;
     }
@@ -92,7 +113,7 @@ function createAccounts({ config, fetchImpl = globalThis.fetch }) {
         return (await many([id])).get(id) || missing();
     }
 
-    return { active, many, requireAccount };
+    return { active, legacy, many, requireAccount };
 }
 
 module.exports = { createAccounts, lookupKey, label };
