@@ -118,7 +118,7 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
             { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: pages.homeFaq().map((x) => ({ '@type': 'Question', name: x.q, acceptedAnswer: { '@type': 'Answer', text: x.a } })) },
         ];
         // Who is live comes from Live once a minute, so the page may be cached as long.
-        html(res, pageFor(req, { active: 'home', canonicalPath: '/', title: 'Tips, paid messages and stream alerts', description: HOME_DESCRIPTION, styles: [require('openvibe-shared/showcase').STYLESHEET], wide: true, body: pages.home({ creators, live, signedIn: Boolean(req.user) }),
+        html(res, pageFor(req, { active: 'home', canonicalPath: '/', title: 'Tips, paid messages and stream alerts', description: HOME_DESCRIPTION, styles: [require('openvibe-shared/showcase').STYLESHEET], wide: true, body: pages.home({ creators, live, signedIn: Boolean(req.viewer) }),
             // The rule that shows the picked part of the home's pick block: one per part, written for this page.
             jsonLd }));
     });
