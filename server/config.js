@@ -12,6 +12,7 @@ const crypto = require('crypto');
 
 const int = (v, d) => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : d; };
 const bool = (v, d = false) => (v == null || v === '' ? d : ['1', 'true', 'yes', 'on'].includes(String(v).toLowerCase()));
+const explicitlyOff = (v) => ['', '0', 'false', 'no', 'off'].includes(String(v ?? '').toLowerCase());
 const trim = (u) => String(u || '').replace(/\/+$/, '');
 const list = (v) => String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
 
@@ -46,6 +47,8 @@ function loadConfig(env = process.env) {
         // Identity: service tokens and user tokens are RS256 JWTs signed by OpenVibe.Network.
         // Enable only after Network serves versioned subject and current-name projections.
         networkUsernames: bool(env.TIPS_NETWORK_USERNAMES),
+        // Set on all instances before first reuse and keep on through rollback.
+        legacyProfileStrict: ![env.TIPS_LEGACY_PROFILE_STRICT, env.NETWORK_USERNAME_ENABLED, env.TIPS_NETWORK_USERNAMES].every(explicitlyOff),
         network: {
             url: networkUrl,
             internalUrl: trim(env.OV_NETWORK_INTERNAL_URL || 'http://127.0.0.1:4000'),

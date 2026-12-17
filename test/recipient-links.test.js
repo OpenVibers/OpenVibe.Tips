@@ -17,7 +17,7 @@ const { startVip } = require('./helpers/stubs');
         if (u.pathname === '/internal/identity/resolve') {
             requests++;
             assert.equal(init.method, 'GET');
-            assert.equal(init.redirect, 'error');
+            assert.equal(init.redirect, 'manual');
             assert.match(new Headers(init.headers).get('authorization'), /^Bearer /);
             assert.equal(u.search, '?legacy_username=presskit');
             return verdict ? Response.json(verdict) : new Response(null, { status: 404 });

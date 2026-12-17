@@ -520,8 +520,8 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
     });
 
     /** The creator or one of their moderators, for /moderate/:handle; else null (the page is a 404). */
-    async function modAccess(req) {
-        const p = await profiles.byHandle(db, req.params.handle);
+    async function modAccess(req, write = false) {
+        const p = await (write ? profiles.byWriteHandle : profiles.byHandle)(db, req.params.handle);
         if (!p || !req.viewer) return { p };
         return { p, actor: await moderation.actorFor(db, req.viewer, p.creator_subject, false) };
     }
@@ -542,7 +542,7 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
     });
     r.post('/moderate/:handle/:id/:act(hide|restore)', withViewer, form, async (req, res) => {
         if (!req.viewer) return res.redirect(303, `/auth/login?next=${encodeURIComponent(`/moderate/${req.params.handle}`)}`);
-        const { p, actor } = await modAccess(req);
+        const { p, actor } = await modAccess(req, true);
         if (!p || !actor) return notFound(req, res);
         if (!csrfOk(req)) return await renderModerate(req, res, p, { error: 'That form expired. Please try again.', status: 403 });
         const i = await interactions.get(db, req.params.id);
@@ -654,6 +654,9 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
         if (!csrfOk(req)) return await creatorView(req, res, { values, error: 'That form expired. Please send it again.', status: 403 });
         const owner = req.viewer.subject === p.creator_subject;
         if (!p.page_enabled && !owner) return notFound(req, res);
+        // Even before the projection rollout, a previously opened form must
+        // independently verify the pinned recipient before any payment work.
+        if (!domain.accounts) await domain.requireTipRecipient(p.creator_subject);
         const key = /^form-[A-Za-z0-9_-]{8,40}$/.test(String(b.idem || '')) ? `form:${req.viewer.subject}:${b.idem}` : null;
         try {
             const input = {

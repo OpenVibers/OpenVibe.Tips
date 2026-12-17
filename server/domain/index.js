@@ -70,8 +70,10 @@ function createDomain({ db, config, outbox, billing, adapters, valkey = null, no
     ctx.outboxKick = () => { try { Promise.resolve(outbox.kick()).catch(() => {}); } catch { /* relay off */ } };
 
     const identity = require('../clients/accounts').createAccounts({ config, fetchImpl });
-    // A flag rollback must not restore routing by mutable handle for old links.
+    // Legacy reads still consult Network before the pre-reuse, public-only compatibility read.
     ctx.legacyLink = identity.legacy;
+    ctx.legacyWriteLink = identity.legacyWrite;
+    ctx.requireTipRecipient = identity.requireAccount;
     ctx.accounts = config.networkUsernames ? identity : null;
     ctx.profiles = createProfiles(ctx);
     ctx.sounds = createSounds(ctx);

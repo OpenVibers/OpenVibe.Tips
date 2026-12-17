@@ -101,7 +101,10 @@ function v1Router({ domain, apiAuth, limits, subjectAssertion }) {
         const v = value != null && value !== '' ? value : (req.principal.kind === 'user' ? req.principal.subject : null);
         if (!v) fail(422, 'tips.invalid_input', 'creator is required');
         const ref = typeof v === 'object' ? userSubject(v, 'creator') : String(v);
-        const profile = ref === 'me' && req.principal.kind === 'user' ? await profiles.bySubject(db, req.principal.subject) : await profiles.resolve(db, ref);
+        // Discovery and editing by an already-pinned subject are unchanged. A name
+        // supplied to a mutation must not pick its recipient from the local directory.
+        const resolve = ['GET', 'HEAD'].includes(req.method) ? profiles.resolve : profiles.resolveForWrite;
+        const profile = ref === 'me' && req.principal.kind === 'user' ? await profiles.bySubject(db, req.principal.subject) : await resolve(db, ref);
         if (!profile && mustExist) fail(404, 'tips.creator_not_found', 'no tip profile for this creator');
         return profile;
     }

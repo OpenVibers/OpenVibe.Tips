@@ -15,7 +15,7 @@ const { boot, check, done } = require('./helpers/app');
         const path = new URL(url).pathname;
         if (path === '/internal/identity/resolve') {
             assert.equal(init.method, 'GET');
-            assert.equal(init.redirect, 'error');
+            assert.equal(init.redirect, 'manual');
             assert.match(init.headers.Authorization, /^Bearer /);
             const key = new URL(url).searchParams.get('legacy_username');
             const p = [...people.values()].find((x) => x.username === key) || people.get(aliases.get(key));

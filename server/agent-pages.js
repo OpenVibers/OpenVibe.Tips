@@ -36,17 +36,17 @@ function createAgentPages({ domain, config, layout, liveNow = { list: async () =
         return twin({ canonicalPath: '/updates', title: 'What shipped on OpenVibe.Tips', body: frame.updatesBody({ service: 'tips', siteName: 'OpenVibe.Tips' }) + `<script src="${ovServe.url('shipped.js')}" defer></script>` });
     }
 
-    async function creator(p) {
+    async function creator(p, { readOnly = false } = {}) {
         if (!p || !p.page_enabled) return null;
         const list = await goals.publicGoals(db, await goals.list(db, p.creator_subject), p);
-        const publicSounds = p.sounds_enabled ? await sounds.list(db, p.creator_subject) : [];
+        const publicSounds = !readOnly && p.sounds_enabled ? await sounds.list(db, p.creator_subject) : [];
         return twin({
             title: `Support ${p.display_name}`, active: 'creator', canonicalPath: `/u/${p.creator_subject}`,
             description: p.headline || `Tip ${p.display_name} on OpenVibe.Tips: tips, goals, paid messages${p.tts_enabled ? ', text-to-speech' : ''}${p.media_requests_enabled ? ', media requests' : ''}.`,
-            robots: 'index,follow', ogImage: p.avatar_url || undefined,
+            robots: readOnly ? 'noindex,nofollow' : 'index,follow', ogImage: p.avatar_url || undefined,
             body: pages.creatorPage({
                 profile: p, goals: list, viewer: null, csrf: '', idem: `agent-${crypto.randomBytes(12).toString('base64url')}`,
-                values: {}, providers: config.billing.providers, error: null, ownerPreview: false, sounds: publicSounds,
+                values: {}, providers: config.billing.providers, error: null, ownerPreview: false, sounds: publicSounds, readOnly,
             }),
         });
     }
@@ -82,7 +82,7 @@ function createAgentPages({ domain, config, layout, liveNow = { list: async () =
         return creator(profile);
     }
 
-    return { renderPublicPage };
+    return { renderPublicPage, renderReadOnlyCreator: (profile) => creator(profile, { readOnly: true }) };
 }
 
 module.exports = { createAgentPages };

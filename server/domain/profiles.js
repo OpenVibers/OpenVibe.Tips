@@ -89,8 +89,27 @@ function createProfiles(ctx) {
         return row ? { ...row, ...person } : null;
     }
 
+    // Only for the legacy, public read during a Network outage before first reuse.
+    // A duplicate, disabled page, marker, or invalid subject cannot be today's public holder.
+    async function legacyPublicRead(q, h) {
+        const key = normalizeHandle(h);
+        if (!key || ctx.config.legacyProfileStrict || accounts) return null;
+        const rows = await q.many(sql`SELECT * FROM creator_tip_profiles WHERE lower(handle) = ${key} LIMIT 2`);
+        if (rows.length !== 1 || rows[0].handle !== key || !rows[0].page_enabled || !ids.isSubjectId('user', rows[0].creator_subject)) return null;
+        return parse(rows[0]);
+    }
+
+    async function byWriteHandle(q, h) {
+        if (accounts) return byHandle(q, h);
+        const key = normalizeHandle(h);
+        const link = key && await ctx.legacyWriteLink(key);
+        const profile = link && await stored(q, link.creator_subject);
+        return profile?.handle === key ? profile : null;
+    }
+
     /** A complete usr_… id, or a current handle (with or without @). */
     const resolve = async (q, ref) => ids.isSubjectId('user', ref) ? bySubject(q, ref) : byHandle(q, ref);
+    const resolveForWrite = async (q, ref) => ids.isSubjectId('user', ref) ? bySubject(q, ref) : byWriteHandle(q, ref);
 
     /** A handle not held by another creator: the username, else username-<suffix of the subject>. */
     async function freeHandle(q, subject, username) {
@@ -288,7 +307,7 @@ function createProfiles(ctx) {
         return out;
     }
 
-    return { bySubject, bySubjects, byHandle, resolve, project, ensure, update, present, normalizeHandle, filterOf, filtersOf };
+    return { bySubject, bySubjects, byHandle, byWriteHandle, legacyPublicRead, resolve, resolveForWrite, project, ensure, update, present, normalizeHandle, filterOf, filtersOf };
 }
 
 function safeUrl(u) {

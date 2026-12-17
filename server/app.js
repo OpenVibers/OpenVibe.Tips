@@ -28,6 +28,7 @@ const { openDb } = require('./db');
 const { createKeyProvider, createUserAuth } = require('./network');
 const { createBillingClient } = require('./billing-client');
 const { createVip } = require('./vip/client');
+const { LEGACY_READ_UNAVAILABLE } = require('./clients/accounts');
 const { createAdapters } = require('./delivery');
 const { createTipsOutbox } = require('./events/outbox');
 const { consumerRouter } = require('./events/consumer');
@@ -167,8 +168,13 @@ function createApp(opts = {}) {
         },
     }));
     const liveNow = opts.liveNow || require('./clients/live-now').createLiveNow({ config, fetchImpl: opts.fetchImpl, log });
+    const agentPages = require('./agent-pages').createAgentPages({ domain, config, layout, liveNow });
+    const agent = require('openvibe-shared/agent-layer');
+    const unverified = (res) => res.status(503).type('text').send('The account could not be verified. Try again shortly.');
+    const notPublic = (res) => res.status(404).type('text').send('This creator page is unavailable.');
     // Every legacy creator GET (including Markdown) could be a saved payment link.
-    // Never use discovery or a local handle here, even if the projection flag is off.
+    // Network denials are final. Before first reuse only, an outage may show the
+    // existing local *public* page, in place, without a payment form or redirect.
     app.use(async (req, res, next) => {
         if (!['GET', 'HEAD'].includes(req.method) || req.path === '/index.md') return next();
         const match = /^\/(@?)([A-Za-z0-9_.-]{1,40}?)(\/goals|\/supporters)?(\.md)?\/?$/.exec(req.path);
@@ -176,12 +182,25 @@ function createApp(opts = {}) {
         res.set('Cache-Control', 'private, no-store');
         try {
             const link = await domain.legacyLink(match[2]);
+            if (link === LEGACY_READ_UNAVAILABLE) {
+                if (req.method !== 'GET' || match[3] || config.legacyProfileStrict || config.networkUsernames) return unverified(res);
+                const p = await domain.profiles.legacyPublicRead(db, match[2]);
+                const page = await agentPages.renderReadOnlyCreator(p);
+                if (!page) return unverified(res);
+                const markdown = match[4] || req.query.format === 'markdown'
+                    || (req.get('accept') && req.accepts(['html', 'text/markdown']) === 'text/markdown');
+                const canonical = layout.abs(`/u/${p.creator_subject}`);
+                const body = markdown ? agent.markdownTwin({ ...page, canonical }) : page.html;
+                res.vary('Accept').set('X-Robots-Tag', 'noindex, nofollow').status(200)
+                    .type(markdown ? 'text/markdown; charset=utf-8' : 'text/html; charset=utf-8');
+                return res.end(body);
+            }
             const p = link && await domain.profiles.bySubject(db, link.creator_subject);
             if (!p || !p.page_enabled || (match[3] === '/supporters' && !p.page.supporters_page)) {
-                return res.status(404).type('text').send('This creator page is unavailable.');
+                return notPublic(res);
             }
             if (p.handle !== link.handle) {
-                return res.status(503).type('text').send('The account could not be verified. Try again shortly.');
+                return unverified(res);
             }
             const query = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
             return res.redirect(302, `/u/${p.creator_subject}${match[3] || ''}${match[4] || ''}${query}`);
@@ -193,9 +212,9 @@ function createApp(opts = {}) {
     // mount; the pages advertise the twin themselves (web/layout.js and web/routes.js).
     const webRoutes = createWebRoutes({ domain, config, layout, userAuth, liveNow });
     const agentLayer = express();
-    require('openvibe-shared/agent-layer').mount(agentLayer, {
+    agent.mount(agentLayer, {
         descriptor: require('./agent-descriptor'),
-        render: require('./agent-pages').createAgentPages({ domain, config, layout, liveNow }).renderPublicPage,
+        render: agentPages.renderPublicPage,
     });
     app.use((req, res, next) => {
         const twin = req.path.endsWith('.md') || (req.query && req.query.format === 'markdown') || String(req.headers.accept || '').includes('text/markdown');

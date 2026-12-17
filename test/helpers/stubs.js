@@ -71,13 +71,16 @@ async function startNetwork() {
             privatePem, { algorithm: 'RS256', issuer, expiresIn: '1h' });
     }
     const linkOwners = new Map();
+    const people = new Map();
     function newUser(username, liveId) {
         const subject = ids.newId('user');
         if (liveId != null) legacy[String(liveId)] = { subject, username };
         const key = username.toLowerCase();
         // A second issuer makes a historical link ambiguous, even if the name is current.
         linkOwners.set(key, linkOwners.has(key) ? null : subject);
-        return { subject, username, display_name: username[0].toUpperCase() + username.slice(1) };
+        const u = { subject, username, display_name: username[0].toUpperCase() + username.slice(1) };
+        people.set(subject, u);
+        return u;
     }
 
     const server = http.createServer(async (req, res) => {
@@ -154,6 +157,14 @@ async function startNetwork() {
             if (!(v.claims.cap || []).includes('identity.subject.resolve')) return send(res, 403, { code: 'capability.denied' });
             const body = JSON.parse(raw || '{}');
             const results = {};
+            if (Array.isArray(body.subject_ids)) {
+                for (const id of body.subject_ids) {
+                    const u = people.get(id);
+                    results[id] = u ? { subject: { type: 'user', id }, username: u.username.toLowerCase(),
+                        display_name: u.display_name, identity_version: 1 } : null;
+                }
+                return send(res, 200, { results });
+            }
             for (const id of body.ids || []) {
                 const u = body.system === 'live' ? legacy[String(id)] : null;
                 results[String(id)] = u ? { subject: { type: 'user', id: u.subject }, username: u.username } : null;

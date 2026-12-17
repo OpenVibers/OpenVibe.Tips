@@ -317,7 +317,7 @@ function postsAdmin({ posts = [], tiers = [], csrf, idem }) {
         + composer + mine + '</section>';
 }
 
-function creatorPage({ profile, goals, viewer, csrf, idem, values, providers, error, ownerPreview, sounds = [], posts = [], vibesHave = null }) {
+function creatorPage({ profile, goals, viewer, csrf, idem, values, providers, error, ownerPreview, sounds = [], posts = [], vibesHave = null, readOnly = false }) {
     const active = goals.filter((g) => g.status === 'active');
     return `${ownerPreview ? '<p class="notice">Your page is switched off: only you can see it, and search engines are told not to index it. Switch it on in the <a href="/dashboard">dashboard</a>.</p>' : ''}
 <section class="creator-head">
@@ -325,10 +325,10 @@ function creatorPage({ profile, goals, viewer, csrf, idem, values, providers, er
   <div><h1>${esc(profile.display_name)}</h1>${profile.headline ? `<p class="headline">${esc(profile.headline)}</p>` : ''}
   <p class="links"><a href="https://openvibe.live/u/${esc(profile.creator_subject)}">Watch on OpenVibe.Live</a> · <a href="/u/${esc(profile.creator_subject)}/goals">Goals</a>${profile.page.supporters_page ? ` · <a href="/u/${esc(profile.creator_subject)}/supporters">Supporters</a>` : ''}</p></div>
 </section>
-${tipForm({ profile, goals, viewer, csrf, idem, values, providers, error, sounds, vibesHave })}
+${readOnly ? '<p class="notice">Tipping is temporarily unavailable. Try again shortly.</p>' : tipForm({ profile, goals, viewer, csrf, idem, values, providers, error, sounds, vibesHave })}
 ${active.length ? `<section><h2>Goals</h2>${active.map(goalCard).join('')}</section>` : ''}
 ${postsSection(posts)}
-${supportLinksSection(profile)}`;
+${readOnly ? '' : supportLinksSection(profile)}`;
 }
 
 function goalsPage({ profile, goals }) {
