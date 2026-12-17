@@ -209,3 +209,6 @@ html[data-ov-motion=reduced] .tp-scene-alert, html[data-ov-motion=reduced] .tp-s
 @media (pointer: coarse) {
   .links a, .support-list a, .tp-card-top a { display: inline-flex; align-items: center; min-height: 44px; }
 }
+
+/* Keyboard focus on the home's shared feature cards (UI note #2488): a visible ring, not the removed outline. */
+main a.sc-card:focus-visible, main a.sc-btn:focus-visible { outline: 2px solid var(--tips-accent, #3b82f6); outline-offset: 2px; }
