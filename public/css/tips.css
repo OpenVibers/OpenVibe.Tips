@@ -199,3 +199,8 @@ ul.mod-list, ul.plain { list-style: none; padding: 0; }
 html[data-ov-motion=reduced] .tp-scene-alert, html[data-ov-motion=reduced] .tp-scene-bar i { animation: none; }
 /* Design rule 201: the intro is one line on a computer, at most two on a phone. */
 /* Intros are never clamped on a phone: they wrap (design rule never-hide-content; UI notes 274 and 153, 12-09). */
+
+/* Task 78 (12-16): checkbox label rows on the creator dashboard are 44 px targets on touch screens (#1079). */
+@media (pointer: coarse) {
+  form label:has(> input[type=checkbox]) { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+}
