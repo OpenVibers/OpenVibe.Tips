@@ -204,3 +204,8 @@ html[data-ov-motion=reduced] .tp-scene-alert, html[data-ov-motion=reduced] .tp-s
 @media (pointer: coarse) {
   form label:has(> input[type=checkbox]) { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 }
+
+/* Task 104 (12-16): profile and creator links reach accessible touch targets (#494, #774, #1014, #1109). */
+@media (pointer: coarse) {
+  .links a, .support-list a, .tp-card-top a { display: inline-flex; align-items: center; min-height: 44px; }
+}
