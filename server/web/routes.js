@@ -128,7 +128,12 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
     // toolkit the other OpenVibe sites use. Public data only, never the viewer.
     // Creator listings have RSS and Atom twins: public data only, refreshed from the same ordered public profile query.
     const creatorFeed = async (format, path) => {
-        const rows = await profiles.project(await db.many(sql`SELECT creator_subject, handle, display_name, avatar_url, headline, updated_at FROM creator_tip_profiles WHERE page_enabled ORDER BY updated_at DESC, creator_subject ASC LIMIT 50`));
+        let rows = await profiles.project(await db.many(sql`SELECT creator_subject, handle, display_name, avatar_url, headline, updated_at FROM creator_tip_profiles WHERE page_enabled ORDER BY updated_at DESC, creator_subject ASC LIMIT 50`));
+        if (rows.length) {
+            // Accounts are read after the profile rows; a creator who turned their page off meanwhile is not published.
+            const stillOn = new Set((await db.many(sql`SELECT creator_subject FROM creator_tip_profiles WHERE page_enabled AND creator_subject = ANY(${rows.map((p) => p.creator_subject)})`)).map((r) => r.creator_subject));
+            rows = rows.filter((p) => stillOn.has(p.creator_subject));
+        }
         const stamp = (v) => { const d = new Date(v); return Number.isFinite(d.getTime()) ? d.toISOString() : undefined; };
         const items = rows.map((p) => ({
             title: `${p.display_name || p.handle} (@${p.handle})`,
@@ -142,7 +147,8 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
     };
     const sendFeed = async (res, format, path, type) => {
         const xml = await creatorFeed(format, path);
-        res.type(type).set('Cache-Control', cache.htmlHeaders({ maxAge: 900 })).send(xml);
+        // A creator can turn their page off at any time: feeds are never shared-cacheable.
+        res.type(type).set('Cache-Control', 'no-store').send(xml);
     };
     r.get('/feed.xml', (_req, res) => sendFeed(res, 'rss', '/feed.xml', 'application/rss+xml'));
     r.get('/atom.xml', (_req, res) => sendFeed(res, 'atom', '/atom.xml', 'application/atom+xml'));
