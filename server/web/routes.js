@@ -19,7 +19,7 @@
  *   GET  /overlay/:token            the overlay page for OBS (token = scoped, revocable, never a cookie)
  *   GET  /overlay/:token/events     SSE: alerts and goal updates (Last-Event-ID resumes/replays)
  *   GET  /overlay/:token/state      JSON: active goals and recent alerts (read-only, for other overlay clients)
- *   GET  /robots.txt, /sitemap.xml, /llms.txt, /llms-full.txt
+ *   GET  /robots.txt, /sitemap.xml, /llms.txt, /llms-full.txt, /feed.xml, /atom.xml
  */
 const crypto = require('crypto');
 const ovServe = require('openvibe-shared/serve');
@@ -118,7 +118,7 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
             { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: pages.homeFaq().map((x) => ({ '@type': 'Question', name: x.q, acceptedAnswer: { '@type': 'Answer', text: x.a } })) },
         ];
         // Who is live comes from Live once a minute, so the page may be cached as long.
-        html(res, pageFor(req, { active: 'home', canonicalPath: '/', title: 'Tips, paid messages and stream alerts', description: HOME_DESCRIPTION, styles: [require('openvibe-shared/showcase').STYLESHEET], wide: true, body: pages.home({ creators, live, signedIn: Boolean(req.viewer) }),
+        html(res, pageFor(req, { active: 'home', canonicalPath: '/', title: 'Tips, paid messages and stream alerts', description: HOME_DESCRIPTION, styles: [require('openvibe-shared/showcase').STYLESHEET], wide: true, body: pages.home({ creators, live, signedIn: Boolean(req.viewer) }), feeds: { rss: `${config.baseUrl}/feed.xml`, atom: `${config.baseUrl}/atom.xml`, title: 'OpenVibe.Tips creators' },
             // The rule that shows the picked part of the home's pick block: one per part, written for this page.
             jsonLd }));
     });
@@ -126,6 +126,26 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
     r.get('/updates', withViewer, (req, res) => html(res, pageFor(req, { canonicalPath: '/updates', title: 'What shipped on OpenVibe.Tips', body: frame.updatesBody({ service: 'tips', siteName: 'OpenVibe.Tips' }) + `<script src="${ovServe.url('shipped.js')}" defer></script>` })));
     // Crawl and machine-readability artifacts, built from openvibe-shared/seo — the same
     // toolkit the other OpenVibe sites use. Public data only, never the viewer.
+    // Creator listings have RSS and Atom twins: public data only, refreshed from the same ordered public profile query.
+    const creatorFeed = async (format, path) => {
+        const rows = await profiles.project(await db.many(sql`SELECT creator_subject, handle, display_name, avatar_url, headline, updated_at FROM creator_tip_profiles WHERE page_enabled ORDER BY updated_at DESC, creator_subject ASC LIMIT 50`));
+        const stamp = (v) => { const d = new Date(v); return Number.isFinite(d.getTime()) ? d.toISOString() : undefined; };
+        const items = rows.map((p) => ({
+            title: `${p.display_name || p.handle} (@${p.handle})`,
+            link: `${config.baseUrl}/u/${encodeURIComponent(p.creator_subject)}`,
+            description: p.headline || `Tips and goals from ${p.display_name || p.handle} on OpenVibe.Tips.`,
+            published: stamp(p.updated_at),
+            updated: stamp(p.updated_at),
+            image: p.avatar_url || undefined,
+        }));
+        return seo.feedXml({ title: 'OpenVibe.Tips creators', link: `${config.baseUrl}/`, description: HOME_DESCRIPTION, language: 'en', selfUrl: `${config.baseUrl}${path}`, publisher: { name: 'OpenVibe.Tips', url: config.baseUrl }, items }, { format });
+    };
+    const sendFeed = async (res, format, path, type) => {
+        const xml = await creatorFeed(format, path);
+        res.type(type).set('Cache-Control', cache.htmlHeaders({ maxAge: 900 })).send(xml);
+    };
+    r.get('/feed.xml', (_req, res) => sendFeed(res, 'rss', '/feed.xml', 'application/rss+xml'));
+    r.get('/atom.xml', (_req, res) => sendFeed(res, 'atom', '/atom.xml', 'application/atom+xml'));
     r.get('/robots.txt', (req, res) => res.type('text/plain').set('Cache-Control', cache.htmlHeaders({ maxAge: 3600 })).send(seo.robotsTxt({
         sitemaps: [`${config.baseUrl}/sitemap.xml`],
         disallow: ['/dashboard', '/receipts', '/overlay/', '/moderate/', '/auth/', '/api/', '/internal/'],

@@ -48,7 +48,7 @@ function createLayout({ config, release }) {
 
     /**
      * o: title, description, canonicalPath, robots ('index,follow' | 'noindex,nofollow'), body,
-     *    active ('home'|'dashboard'|'receipts'|'creator'), ogImage, jsonLd (array), viewer, wide (the home: 1080 px)
+     *    active ('home'|'dashboard'|'receipts'|'creator'), ogImage, jsonLd (array), feeds, viewer, wide (the home: 1080 px)
      */
     function page(o) {
         const description = (o.description || DEFAULT_DESCRIPTION).replace(/\s+/g, ' ').trim().slice(0, 300);
@@ -85,6 +85,7 @@ function createLayout({ config, release }) {
             head: [
                 '<meta name="referrer" content="strict-origin-when-cross-origin">',
                 agentHead,
+                o.feeds ? require('openvibe-shared/seo').feedLinkTags(o.feeds) : '',
                 appIcon.headTags({ site: 'tips' }),
                 release ? release.metaTag() : '',
                 `<link rel="stylesheet" href="${asset('css/tips.css')}">`,
