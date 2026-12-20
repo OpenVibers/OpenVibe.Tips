@@ -40,6 +40,7 @@ function createLifecycle({ server, app, timers = [], exit, signals, extra = [] }
             () => keys.stop(),
             () => domain.overlays.close(),
             () => outbox.stop(),
+            () => { if (app.locals.analytics) return app.locals.analytics.stop(); },
             ...extra,
         ],
         close: [async () => { if (app.locals.telemetryRetention) await app.locals.telemetryRetention.stop(); await telemetry.stop(); }, () => db.close(), () => { if (valkey) return valkey.close(); }],

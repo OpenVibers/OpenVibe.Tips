@@ -107,6 +107,11 @@ function createApp(opts = {}) {
     // Request telemetry (openvibe-sdk/service): a no-op until server/index.js calls telemetry.init(); an overlay's event
     // stream lasts as long as the overlay is open, so it is not a request latency (as for the metrics above).
     { const { telemetry } = require('openvibe-sdk/service'); app.use((req, res, next) => (/^\/overlay\/[^/]+\/events$/.test(req.path) ? next() : telemetry.middleware(req, res, next))); }
+    // Server request analytics to Network's P1 ingest (server/analytics.js, plan-analytics-1219 P1):
+    // created once at boot from ANALYTICS_INGEST_URL. Unset (tests, drills, not yet turned on) → null,
+    // nothing mounted, nothing sent.
+    const analytics = opts.analytics !== undefined ? opts.analytics : require('./analytics').createAnalyticsCollector({ config, fetchImpl, log });
+    if (analytics) app.use(analytics);
     app.use(http.middleware());
     app.use((req, res, next) => {
         res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -251,7 +256,7 @@ function createApp(opts = {}) {
             .send(layout.page({ title: 'Error', robots: 'noindex', body: pages.errorPage({ status: 500, title: 'Something went wrong', message: 'This one is on us. Please try again.' }) }));
     });
 
-    Object.assign(app.locals, { config, db, valkey, domain, keys, outbox, adapters, billing, vip, consumer, metrics, indexnow, accountData });
+    Object.assign(app.locals, { config, db, valkey, domain, keys, outbox, adapters, billing, vip, consumer, metrics, indexnow, accountData, analytics });
     return app;
 }
 
