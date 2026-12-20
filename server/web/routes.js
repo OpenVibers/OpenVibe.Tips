@@ -124,6 +124,17 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
     });
     // What shipped on OpenVibe.Tips: the shared update log every OpenVibe site has.
     r.get('/updates', withViewer, (req, res) => html(res, pageFor(req, { canonicalPath: '/updates', title: 'What shipped on OpenVibe.Tips', body: frame.updatesBody({ service: 'tips', siteName: 'OpenVibe.Tips' }) + `<script src="${ovServe.url('shipped.js')}" defer></script>` })));
+    // /glossary (plan-link-graph-1218 piece 7): the network term registry rendered as this site's own
+    // glossary page. The client caches by TTL and serves its last good entry on a failed refresh; with
+    // nothing cached a registry outage answers an honest 503 instead of inventing terms.
+    const termsClient = require('../clients/terms').createTermsClient({ networkUrl: config.network.url });
+    r.get('/glossary', withViewer, async (req, res) => {
+        let data;
+        try { data = await termsClient.list(); }
+        catch { return html(res, pageFor(req, { title: 'Glossary unavailable', robots: 'noindex', canonicalPath: '/glossary', body: pages.errorPage({ status: 503, title: 'Glossary unavailable', message: 'The network term registry could not be read just now. Please try again in a few minutes.' }) }), 503); }
+        const jsonLd = [seo.jsonLd.itemList('OpenVibe glossary', data.terms.slice(0, 50).map((term) => ({ name: term.label, url: term.url })), { url: `${config.baseUrl}/glossary` })];
+        return html(res, pageFor(req, { title: 'Glossary', canonicalPath: '/glossary', body: pages.glossaryPage(data), jsonLd }));
+    });
     // Crawl and machine-readability artifacts, built from openvibe-shared/seo — the same
     // toolkit the other OpenVibe sites use. Public data only, never the viewer.
     // Creator listings have RSS and Atom twins: public data only, refreshed from the same ordered public profile query.

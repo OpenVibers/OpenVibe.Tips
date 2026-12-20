@@ -176,6 +176,8 @@ function createApp(opts = {}) {
     // Network denials are final. Before first reuse only, an outage may show the
     // existing local *public* page, in place, without a payment form or redirect.
     app.use(async (req, res, next) => {
+        // /glossary is the network term registry page (web/routes.js), not a creator handle.
+        if (req.path === '/glossary') return next();
         if (!['GET', 'HEAD'].includes(req.method) || req.path === '/index.md') return next();
         const match = /^\/(@?)([A-Za-z0-9_.-]{1,40}?)(\/goals|\/supporters)?(\.md)?\/?$/.exec(req.path);
         if (!match || (!match[1] && !domain.profiles.normalizeHandle(match[2]))) return next();
