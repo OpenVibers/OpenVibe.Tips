@@ -19,7 +19,7 @@
  *   GET  /overlay/:token            the overlay page for OBS (token = scoped, revocable, never a cookie)
  *   GET  /overlay/:token/events     SSE: alerts and goal updates (Last-Event-ID resumes/replays)
  *   GET  /overlay/:token/state      JSON: active goals and recent alerts (read-only, for other overlay clients)
- *   GET  /robots.txt, /sitemap.xml, /llms.txt, /llms-full.txt, /feed.xml, /atom.xml
+ *   GET  /robots.txt, /sitemap.xml, /llms.txt, /llms-full.txt, /feed.xml, /atom.xml, /feed.json
  */
 const crypto = require('crypto');
 const ovServe = require('openvibe-shared/serve');
@@ -118,7 +118,7 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
             { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: pages.homeFaq().map((x) => ({ '@type': 'Question', name: x.q, acceptedAnswer: { '@type': 'Answer', text: x.a } })) },
         ];
         // Who is live comes from Live once a minute, so the page may be cached as long.
-        html(res, pageFor(req, { active: 'home', canonicalPath: '/', title: 'Tips, paid messages and stream alerts', description: HOME_DESCRIPTION, styles: [require('openvibe-shared/showcase').STYLESHEET], wide: true, body: pages.home({ creators, live, signedIn: Boolean(req.viewer) }), feeds: { rss: `${config.baseUrl}/feed.xml`, atom: `${config.baseUrl}/atom.xml`, title: 'OpenVibe.Tips creators' },
+        html(res, pageFor(req, { active: 'home', canonicalPath: '/', title: 'Tips, paid messages and stream alerts', description: HOME_DESCRIPTION, styles: [require('openvibe-shared/showcase').STYLESHEET], wide: true, body: pages.home({ creators, live, signedIn: Boolean(req.viewer) }), feeds: { rss: `${config.baseUrl}/feed.xml`, atom: `${config.baseUrl}/atom.xml`, json: `${config.baseUrl}/feed.json`, title: 'OpenVibe.Tips creators' },
             // The rule that shows the picked part of the home's pick block: one per part, written for this page.
             jsonLd }));
     });
@@ -152,6 +152,7 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
     };
     r.get('/feed.xml', (_req, res) => sendFeed(res, 'rss', '/feed.xml', 'application/rss+xml'));
     r.get('/atom.xml', (_req, res) => sendFeed(res, 'atom', '/atom.xml', 'application/atom+xml'));
+    r.get('/feed.json', (_req, res) => sendFeed(res, 'json', '/feed.json', 'application/feed+json'));
     r.get('/robots.txt', (req, res) => res.type('text/plain').set('Cache-Control', cache.htmlHeaders({ maxAge: 3600 })).send(seo.robotsTxt({
         sitemaps: [`${config.baseUrl}/sitemap.xml`],
         disallow: ['/dashboard', '/receipts', '/overlay/', '/moderate/', '/auth/', '/api/', '/internal/'],
