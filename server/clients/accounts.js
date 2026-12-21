@@ -38,11 +38,11 @@ async function explicitRefusal(res) {
         || ['invalid_client', 'invalid_request', 'invalid_scope', 'invalid_grant', 'unauthorized_client', 'unsupported_grant_type', 'access_denied'].includes(p?.error);
 }
 
-function account(id, key, preferred, version, avatar) {
+function account(id, key, preferred, version, avatar, isTest = false) {
     if (!ids.isSubjectId('user', id) || !key || key !== lookupKey(key)
-        || !Number.isSafeInteger(version) || version < 0) return unavailable();
+        || !Number.isSafeInteger(version) || version < 0 || typeof isTest !== 'boolean') return unavailable();
     return { creator_subject: id, handle: key, display_name: label(key, preferred), identity_version: version,
-        ...(avatar !== undefined ? { avatar_url: avatar } : {}) };
+        is_test: isTest, ...(avatar !== undefined ? { avatar_url: avatar } : {}) };
 }
 
 function createAccounts({ config, fetchImpl = globalThis.fetch }) {
@@ -138,8 +138,9 @@ function createAccounts({ config, fetchImpl = globalThis.fetch }) {
                 const p = results[id];
                 if (p === null) continue;
                 if (!p || !p.subject || p.subject.type !== 'user' || p.subject.id !== id) return unavailable();
+                if (typeof p.is_test !== 'boolean') return unavailable();
                 if (p.deleted || p.banned || p.merged) continue;
-                out.set(id, account(id, p.username, p.display_name, p.identity_version, p.avatar_url || null));
+                out.set(id, account(id, p.username, p.display_name, p.identity_version, p.avatar_url || null, p.is_test));
             }
         }
         return out;

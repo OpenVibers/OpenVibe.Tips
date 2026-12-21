@@ -53,6 +53,14 @@ function parse(dir) {
             WHERE table_schema = 'public' AND table_name = 'migration_maps'`), []);
     });
 
+    await check('the feed publication ledger stores only the goal id and withdrawal state (no creator subject)', async () => {
+        const columns = (await db.many(sql`SELECT column_name FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'tip_feed_publications' ORDER BY ordinal_position`)).map((r) => r.column_name);
+        assert.deepStrictEqual(columns, ['goal_id', 'withdrawn', 'created_at']);
+        assert.deepStrictEqual(await db.many(sql`SELECT column_name FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'tip_feed_publications' AND column_name = 'creator_subject'`), []);
+    });
+
     await check('every table has a primary key; money and time columns have their types', async () => {
         const noKey = await db.many(sql`SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = 'public' AND c.relkind = 'r' AND NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = c.oid AND i.indisprimary)`);
