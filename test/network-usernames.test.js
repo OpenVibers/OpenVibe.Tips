@@ -9,7 +9,7 @@ const { boot, check, done } = require('./helpers/app');
     const people = new Map(), aliases = new Map(), calls = [], reused = new Set();
     let mode = 'ok';
     const save = (u, username, display_name, identity_version = 1, more = {}) => {
-        people.set(u.subject, { subject: { type: 'user', id: u.subject }, username, display_name, identity_version, ...more });
+        people.set(u.subject, { subject: { type: 'user', id: u.subject }, username, display_name, identity_version, is_test: false, ...more });
     };
     const fetchImpl = async (url, init = {}) => {
         const path = new URL(url).pathname;
