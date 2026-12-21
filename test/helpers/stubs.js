@@ -161,7 +161,7 @@ async function startNetwork() {
                 for (const id of body.subject_ids) {
                     const u = people.get(id);
                     results[id] = u ? { subject: { type: 'user', id }, username: u.username.toLowerCase(),
-                        display_name: u.display_name, identity_version: 1 } : null;
+                        display_name: u.display_name, identity_version: 1, is_test: Boolean(u.is_test) } : null;
                 }
                 return send(res, 200, { results });
             }

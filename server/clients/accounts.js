@@ -138,9 +138,9 @@ function createAccounts({ config, fetchImpl = globalThis.fetch }) {
                 const p = results[id];
                 if (p === null) continue;
                 if (!p || !p.subject || p.subject.type !== 'user' || p.subject.id !== id) return unavailable();
-                if (p.is_test !== undefined && typeof p.is_test !== 'boolean') return unavailable();
+                if (typeof p.is_test !== 'boolean') return unavailable();
                 if (p.deleted || p.banned || p.merged) continue;
-                out.set(id, account(id, p.username, p.display_name, p.identity_version, p.avatar_url || null, p.is_test === true));
+                out.set(id, account(id, p.username, p.display_name, p.identity_version, p.avatar_url || null, p.is_test));
             }
         }
         return out;

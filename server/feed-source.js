@@ -249,10 +249,9 @@ function createTipsFeed({ db, vibes = null, accounts = null, log = console, now 
         }
     }
 
-    /** One batched authority lookup when Network identity is enabled; malformed output fails closed. */
+    /** One batched authority lookup; a missing or malformed authority fails closed. */
     async function identitiesOf(subjects) {
-        if (!accounts) return null;
-        if (typeof accounts.many !== 'function') throw new Error('tips feed: accounts.many is unavailable');
+        if (!accounts || typeof accounts.many !== 'function') throw new Error('tips feed: identity authority unavailable');
         const people = await accounts.many([...subjects]);
         if (!people || typeof people !== 'object' || Array.isArray(people)) throw new Error('tips feed: identity authority unavailable');
         return people;
@@ -260,9 +259,11 @@ function createTipsFeed({ db, vibes = null, accounts = null, log = console, now 
 
     function creatorValid(subject, people) {
         if (!ids.isSubjectId('user', subject)) return false;
-        if (people == null) return true;
         const person = personOf(people, subject);
-        return person != null && (typeof person !== 'object' || person.is_test !== true);
+        if (!person || typeof person !== 'object') return false;
+        if (person.deleted || person.banned || person.merged) return false;
+        // Require an authoritative Boolean: a missing or non-boolean is_test never defaults to ordinary.
+        return person.is_test === false;
     }
 
     function eligibleEntries(rows, people) {

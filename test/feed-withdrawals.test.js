@@ -525,6 +525,7 @@ const sortedWithdrawn = (list) => [...list].sort((a, b) => a.type.localeCompare(
                 else if (state === 'merged' && results[id]) results[id] = { ...results[id], merged: true };
                 else if (state === 'test' && results[id]) results[id] = { ...results[id], is_test: true };
                 else if (state === 'badtest' && results[id]) results[id] = { ...results[id], is_test: 'yes' };
+                else if (state === 'missingtest' && results[id]) { const { is_test, ...rest } = results[id]; results[id] = rest; }
             }
             return Response.json({ ...data, results });
         }
@@ -682,7 +683,43 @@ const sortedWithdrawn = (list) => [...list].sort((a, b) => a.type.localeCompare(
             const etag = r.headers.get('etag');
             assert.strictEqual((await idFeed(50, { 'If-None-Match': etag })).status, 304);
 
+            // The default username-rollout-off instance still verifies is_test: ordinary goals serve, tracked
+            // test goals withdraw, and missing/non-boolean is_test fails closed.
+            const off = await boot({ db: id.db, share: id, env: { TIPS_NETWORK_USERNAMES: 'off' }, appOpts: { fetchImpl, liveNow: { list: async () => [] } } });
+            try {
+                assert.strictEqual(off.config.networkUsernames, false, 'username rollout flag is off');
+                assert.strictEqual(off.domain.accounts, null, 'profile username mode stays off');
+                assert.ok(off.domain.feedAccounts, 'feed still has the identity authority');
+                const offFeed = async () => await off.call('GET', `${FEED}?limit=50`, { token: null });
+                r = await offFeed();
+                assert.strictEqual(r.status, 200, r.text);
+                assert.deepStrictEqual(r.json.items.map((i) => i.id), [gOrd.id]);
+                assert.deepStrictEqual(r.json.withdrawn, [{ id: gTest.id, type: 'goal' }], 'tracked test goal withdraws with the flag off');
+                assert.ok(!r.text.includes('Test creator secret goal') && !r.text.includes('Test secret.'));
+                states.set(tester.subject, 'missingtest');
+                r = await offFeed();
+                assert.strictEqual(r.status, 503, 'a missing is_test Boolean fails closed');
+                assert.strictEqual(r.json.code, 'feed.unavailable');
+                assert.strictEqual(r.headers.get('cache-control'), 'no-store');
+                assert.ok(!r.text.includes('Ordinary public goal'));
+                states.set(tester.subject, 'badtest');
+                r = await offFeed();
+                assert.strictEqual(r.status, 503, 'a non-boolean is_test fails closed');
+                states.set(tester.subject, 'test');
+                r = await offFeed();
+                assert.strictEqual(r.status, 200, r.text);
+                assert.deepStrictEqual(r.json.items.map((i) => i.id), [gOrd.id], 'verified ordinary goals still serve');
+            } finally {
+                await off.close();
+            }
+
             // A malformed is_test answer from the authority fails closed as 503 feed.unavailable/no-store.
+            states.set(tester.subject, 'missingtest');
+            r = await idFeed(50);
+            assert.strictEqual(r.status, 503, r.text);
+            assert.strictEqual(r.json.code, 'feed.unavailable');
+            assert.strictEqual(r.headers.get('cache-control'), 'no-store');
+            assert.ok(!r.text.includes('Ordinary public goal'));
             states.set(tester.subject, 'badtest');
             r = await idFeed(50);
             assert.strictEqual(r.status, 503, r.text);

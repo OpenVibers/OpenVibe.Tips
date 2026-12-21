@@ -86,7 +86,7 @@ function v1Router({ domain, apiAuth, limits, subjectAssertion }) {
     // GET /api/v1/feed/public: anonymous, no capability, read by Network's site-feeds poller. Registered
     // before the per-actor read limiter (one poll per open site on the poller's own schedule); the handler
     // sets CORS *, Cache-Control no-store (feeds are never shared-cacheable), ETag/304 and 503 feed.unavailable.
-    r.get('/feed/public', createTipsFeed({ db, vibes: domain.vibes, accounts: domain.accounts, log: domain.log, now: domain.now }).handler);
+    r.get('/feed/public', createTipsFeed({ db, vibes: domain.vibes, accounts: domain.feedAccounts, log: domain.log, now: domain.now }).handler);
 
     // Per-actor limits (api/actor-limits.js), after the credential and before any work: every read takes
     // the defaults; each write below names its own, tighter numbers.
