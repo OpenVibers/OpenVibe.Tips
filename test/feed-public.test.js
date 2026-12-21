@@ -31,7 +31,7 @@ const HTML = /<script|window\.__tipsPwned|<\/?[a-z][^>]*>/i;
             assert.deepStrictEqual(body.restored, []);
             assert.ok(Number.isFinite(Date.parse(body.generated_at)), 'generated_at is an instant');
             assert.strictEqual(r.headers.get('access-control-allow-origin'), '*');
-            assert.strictEqual(r.headers.get('cache-control'), 'public, max-age=60');
+            assert.strictEqual(r.headers.get('cache-control'), 'no-store');
             assert.ok(r.headers.get('etag'));
         });
 
@@ -192,20 +192,23 @@ const HTML = /<script|window\.__tipsPwned|<\/?[a-z][^>]*>/i;
             assert.deepStrictEqual((await bodyOf('?limit=nonsense')).items.map((i) => i.id), feedIds);
         });
 
-        await check('CORS *, 60-second cache, ETag and If-None-Match 304', async () => {
+        await check('CORS *, no-store feed policy, ETag and If-None-Match 304', async () => {
             const r = await t.call('GET', `${FEED_PATH}?limit=2`, { token: null });
             assert.strictEqual(r.status, 200, r.text);
             assert.strictEqual(r.headers.get('access-control-allow-origin'), '*');
-            assert.strictEqual(r.headers.get('cache-control'), 'public, max-age=60');
+            assert.strictEqual(r.headers.get('cache-control'), 'no-store', 'feeds are never shared-cacheable');
             assert.match(r.headers.get('content-type'), /^application\/json; charset=utf-8$/i);
             assert.strictEqual(r.headers.get('x-content-type-options'), 'nosniff');
             const etag = r.headers.get('etag');
             assert.ok(etag && /^"[A-Za-z0-9_-]+"$/.test(etag), `unexpected etag ${etag}`);
             const again = await t.call('GET', `${FEED_PATH}?limit=2`, { token: null });
             assert.strictEqual(again.headers.get('etag'), etag, 'stable ETag between identical calls');
+            assert.strictEqual(again.headers.get('cache-control'), 'no-store');
             const cached = await t.call('GET', `${FEED_PATH}?limit=2`, { token: null, headers: { 'if-none-match': etag } });
             assert.strictEqual(cached.status, 304);
             assert.strictEqual(cached.text, '');
+            assert.strictEqual(cached.headers.get('cache-control'), 'no-store', '304 keeps the no-store policy');
+            assert.strictEqual(cached.headers.get('etag'), etag);
             assert.strictEqual((await t.call('GET', `${FEED_PATH}?limit=2`, { token: null, headers: { 'if-none-match': `W/${etag}` } })).status, 304);
             assert.strictEqual((await t.call('GET', `${FEED_PATH}?limit=2`, { token: null, headers: { 'if-none-match': '"stale"' } })).status, 200);
         });

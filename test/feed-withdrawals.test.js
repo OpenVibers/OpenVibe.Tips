@@ -315,6 +315,146 @@ const sortedWithdrawn = (list) => [...list].sort((a, b) => a.type.localeCompare(
             assert.ok(!HTML.test(item.text) && !/!\[|\]\(/.test(item.text) && !item.text.includes('evil.example'));
         });
 
+        await check('publication ledger keeps only goal id/withdrawn and withdraws after the creator profile is erased', async () => {
+            await reset();
+            const c = await t.creator('wprivacy');
+            const g = await goal(c, { title: 'Erased creator goal', description: 'Ledger privacy.', target_amount: 1000 });
+            await setTime(g.id, '2026-12-15T10:00:00.000Z');
+            let r = await feed(50);
+            assert.strictEqual(r.status, 200, r.text);
+            assert.ok(r.json.items.some((i) => i.id === g.id));
+            const cols = (await t.db.many(`SELECT column_name FROM information_schema.columns
+                WHERE table_schema = current_schema() AND table_name = 'tip_feed_publications' ORDER BY ordinal_position`)).map((x) => x.column_name);
+            assert.deepStrictEqual(cols, ['goal_id', 'withdrawn', 'created_at'], 'no creator subject column is retained in the ledger');
+            const rows = await t.db.many('SELECT * FROM tip_feed_publications');
+            assert.deepStrictEqual(rows.map((x) => Object.keys(x).sort()), [['created_at', 'goal_id', 'withdrawn']]);
+            assert.ok(!JSON.stringify(rows).includes(c.subject), 'the ledger does not contain the creator subject');
+
+            // Account erasure deletes the creator's profile; the goal id alone is enough to withdraw the card.
+            await t.db.exec('DELETE FROM creator_tip_profiles WHERE creator_subject = $1', [c.subject]);
+            r = await feed(50);
+            assert.strictEqual(r.status, 200, r.text);
+            assert.ok(!r.json.items.some((i) => i.id === g.id));
+            assert.deepStrictEqual(r.json.withdrawn, [{ id: g.id, type: 'goal' }]);
+            assert.strictEqual(await flagOf(g.id), true);
+            assert.ok(!JSON.stringify(await t.db.many('SELECT * FROM tip_feed_publications')).includes(c.subject));
+        });
+
+        await check('page and amount visibility are rechecked after identity lookup for new and restored goals', async () => {
+            const subject = 'usr_01JQ8Z6K6M0V8Y2Q3R4S5T6V7W';
+            const row = (id, title, at, settings = { goal_amounts: true }, status = 'active') => ({
+                id, creator_subject: subject, title, description: `${title} description.`,
+                target_amount: 1000, opening_amount: 0, contributed_amount: 0, currency: 'vibes-bits',
+                status, reached_at: null, created_at: at, updated_at: at, page_settings: { ...settings },
+            });
+            function standin(initialRows, tracked = []) {
+                let rows = initialRows;
+                const flags = new Map(tracked);
+                const events = [];
+                const db = {
+                    async many(text) {
+                        if (text.includes('FROM tip_feed_publications')) {
+                            events.push('tracked');
+                            return [...flags.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([goalId, withdrawn]) => {
+                                const g = rows.find((r) => r.id === goalId);
+                                return { goal_id: goalId, withdrawn, creator_subject: g ? g.creator_subject : null };
+                            });
+                        }
+                        events.push('rows');
+                        return rows.map((r) => ({ ...r, page_settings: { ...r.page_settings } }));
+                    },
+                    async query(text, args) {
+                        if (text.includes('SET withdrawn = true')) for (const id of args[0]) if (flags.has(id)) flags.set(id, true);
+                        else if (text.includes('INSERT INTO tip_feed_publications')) for (const id of args[0]) if (!flags.has(id)) flags.set(id, false);
+                        else if (text.includes('SET withdrawn = false')) for (const id of args[0]) if (flags.has(id)) flags.set(id, false);
+                    },
+                    async tx(fn) { return await fn(); },
+                };
+                const feed = feedSource.createTipsFeed({
+                    db, log: { warn() {} },
+                    accounts: {
+                        async many(subjects) {
+                            events.push('lookup');
+                            if (standin.onLookup) await standin.onLookup((next) => { rows = next; });
+                            return new Map(subjects.map((s) => [s, { creator_subject: s, handle: 'creator', display_name: 'Creator', identity_version: 1, is_test: false }]));
+                        },
+                    },
+                });
+                return { feed, flags, events };
+            }
+
+            const newId = `tgoal_${'0'.repeat(25)}racenew`;
+            const oldId = `tgoal_${'0'.repeat(25)}raceold`;
+            const statusId = `tgoal_${'0'.repeat(24)}racestatus`;
+            const initial = [
+                row(newId, 'Race new page secret', '2026-12-10T10:00:00.000Z'),
+                row(statusId, 'Race deleted status secret', '2026-12-05T10:00:00.000Z'),
+                row(oldId, 'Race restored page secret', '2026-12-01T10:00:00.000Z'),
+            ];
+
+            // Page switched off while Network is resolving identities: the fresh new goal is not served,
+            // and the previously served out-of-window goal is explicitly withdrawn.
+            {
+                const h = standin(initial, [[oldId, false], [newId, false]]);
+                standin.onLookup = async (setRows) => { await new Promise((resolve) => setImmediate(resolve)); setRows([]); };
+                const out = await h.feed.serve({ limit: 1 });
+                standin.onLookup = null;
+                assert.deepStrictEqual(h.events, ['rows', 'tracked', 'lookup', 'rows'], 'public rows are read again after the identity lookup');
+                assert.deepStrictEqual(out.items, []);
+                assert.deepStrictEqual(out.restored, []);
+                assert.deepStrictEqual(out.withdrawn, sortedWithdrawn([
+                    { id: newId, type: 'goal' }, { id: oldId, type: 'goal' },
+                ]));
+                assert.strictEqual(h.flags.get(newId), true);
+                assert.strictEqual(h.flags.get(oldId), true);
+            }
+
+            // Amounts hidden while Network answers: both the in-page item and the restored out-of-window
+            // card use the fresh goal_amounts=false settings, never the stale amount text.
+            {
+                const h = standin(initial, [[oldId, false]]);
+                standin.onLookup = async (setRows) => {
+                    await new Promise((resolve) => setImmediate(resolve));
+                    setRows(initial.map((r) => ({ ...r, page_settings: { goal_amounts: false } })));
+                };
+                const out = await h.feed.serve({ limit: 1 });
+                assert.deepStrictEqual(h.events, ['rows', 'tracked', 'lookup', 'rows']);
+                assert.deepStrictEqual(out.items.map((i) => i.id), [newId]);
+                assert.deepStrictEqual(out.restored.map((i) => i.id), [oldId]);
+                assert.ok(out.items[0].text.startsWith('0% funded · Race new page secret description.'), out.items[0].text);
+                assert.ok(out.restored[0].text.startsWith('0% funded · Race restored page secret description.'), out.restored[0].text);
+                for (const item of [out.items[0], out.restored[0]]) assert.ok(!/Vibes|\b10\.00\b/.test(item.text), 'stale amounts must not leak');
+                assert.deepStrictEqual(out.withdrawn, []);
+                assert.strictEqual(out.restored[0].at, '2026-12-01T10:00:00.000Z');
+            }
+
+            // Goal deleted or its status changed while Network answers: no stale row survives; tracked
+            // goals withdraw explicitly.
+            {
+                const h = standin(initial, [[statusId, false], [oldId, false]]);
+                standin.onLookup = async (setRows) => {
+                    setRows([row(oldId, 'Race restored page secret', '2026-12-01T10:00:00.000Z', { goal_amounts: true }, 'draft')]);
+                };
+                const out = await h.feed.serve({ limit: 50 });
+                assert.deepStrictEqual(h.events, ['rows', 'tracked', 'lookup', 'rows']);
+                assert.deepStrictEqual(out.items, []);
+                assert.deepStrictEqual(out.restored, []);
+                assert.deepStrictEqual(out.withdrawn, sortedWithdrawn([
+                    { id: statusId, type: 'goal' }, { id: oldId, type: 'goal' },
+                ]));
+            }
+
+            // list() also uses the fresh settings after the awaited lookup.
+            {
+                const h = standin(initial);
+                standin.onLookup = async (setRows) => { setRows(initial.map((r) => ({ ...r, page_settings: { goal_amounts: false } }))); };
+                const items = await h.feed.list({ limit: 10 });
+                assert.strictEqual(items.length, 3);
+                for (const item of items) assert.ok(item.text.startsWith('0% funded · '), item.text);
+                assert.ok(items.every((item) => !/Vibes|\b10\.00\b/.test(item.text)));
+            }
+        });
+
         await check('withdrawal wins over items and restored before serialization and ETag (handler overlap)', async () => {
             const subject = 'usr_01JQ8Z6K6M0V8Y2Q3R4S5T6V7W';
             const raceId = `tgoal_${'0'.repeat(25)}race`;
@@ -358,6 +498,7 @@ const sortedWithdrawn = (list) => [...list].sort((a, b) => a.type.localeCompare(
             assert.ok(!res.body.includes('Race secret') && !res.body.includes('Restored race secret'), 'withdrawn text never reaches the cached body');
             assert.deepStrictEqual(keysOf(body), ['generated_at', 'items', 'restored', 'site', 'site_name', 'withdrawn']);
             assert.ok(res.headers.ETag);
+            assert.strictEqual(res.headers['Cache-Control'], 'no-store');
         });
     } finally { await t.close(); }
 
@@ -382,6 +523,8 @@ const sortedWithdrawn = (list) => [...list].sort((a, b) => a.type.localeCompare(
                 else if (state === 'deleted' && results[id]) results[id] = { ...results[id], deleted: true };
                 else if (state === 'banned' && results[id]) results[id] = { ...results[id], banned: true };
                 else if (state === 'merged' && results[id]) results[id] = { ...results[id], merged: true };
+                else if (state === 'test' && results[id]) results[id] = { ...results[id], is_test: true };
+                else if (state === 'badtest' && results[id]) results[id] = { ...results[id], is_test: 'yes' };
             }
             return Response.json({ ...data, results });
         }
@@ -502,6 +645,55 @@ const sortedWithdrawn = (list) => [...list].sort((a, b) => a.type.localeCompare(
             assert.deepStrictEqual(wide.json.withdrawn, expectedWithdrawn.filter((w) => w.id !== goals.banned.id));
             assert.deepStrictEqual(wide.json.restored, []);
             assert.strictEqual(await id.db.value('SELECT withdrawn FROM tip_feed_publications WHERE goal_id = $1', [goals.banned.id]), false);
+        });
+
+        await check('test creators (is_test) are excluded from publication, tracked test cards withdraw, malformed is_test fails closed', async () => {
+            await id.db.exec('DELETE FROM tip_feed_publications');
+            await id.db.exec('DELETE FROM tip_goals');
+            await id.db.exec('DELETE FROM creator_tip_profiles');
+            states.clear();
+            const ordinary = await id.creator('ordinaryfeed');
+            const tester = await id.creator('testfeed');
+            states.set(tester.subject, 'test');
+            const gOrd = await idGoal(ordinary, { title: 'Ordinary public goal', description: 'Ordinary.', target_amount: 1000 });
+            const gTest = await idGoal(tester, { title: 'Test creator secret goal', description: 'Test secret.', target_amount: 1000 });
+            await id.db.exec('UPDATE tip_goals SET created_at = $2, updated_at = $2 WHERE id = $1', [gOrd.id, '2026-12-18T10:00:00.000Z']);
+            await id.db.exec('UPDATE tip_goals SET created_at = $2, updated_at = $2 WHERE id = $1', [gTest.id, '2026-12-19T10:00:00.000Z']);
+
+            let r = await idFeed(50);
+            assert.strictEqual(r.status, 200, r.text);
+            assert.strictEqual(r.headers.get('cache-control'), 'no-store');
+            assert.deepStrictEqual(r.json.items.map((i) => i.id), [gOrd.id]);
+            assert.deepStrictEqual(r.json.withdrawn, []);
+            assert.deepStrictEqual(r.json.restored, []);
+            assert.ok(!r.text.includes('Test creator secret goal') && !r.text.includes('Test secret.'));
+            assert.deepStrictEqual((await id.db.many('SELECT goal_id FROM tip_feed_publications')).map((x) => x.goal_id), [gOrd.id],
+                'a test creator goal is never tracked as published');
+
+            // A previously tracked test-creator card (as if served before this check existed) is withdrawn.
+            await id.db.exec('INSERT INTO tip_feed_publications (goal_id, withdrawn) VALUES ($1, false)', [gTest.id]);
+            r = await idFeed(50);
+            assert.strictEqual(r.status, 200, r.text);
+            assert.deepStrictEqual(r.json.items.map((i) => i.id), [gOrd.id]);
+            assert.deepStrictEqual(r.json.withdrawn, [{ id: gTest.id, type: 'goal' }]);
+            assert.deepStrictEqual(r.json.restored, []);
+            assert.ok(!r.text.includes('Test creator secret goal') && !r.text.includes('Test secret.'));
+            assert.strictEqual(await id.db.value('SELECT withdrawn FROM tip_feed_publications WHERE goal_id = $1', [gTest.id]), true);
+            const etag = r.headers.get('etag');
+            assert.strictEqual((await idFeed(50, { 'If-None-Match': etag })).status, 304);
+
+            // A malformed is_test answer from the authority fails closed as 503 feed.unavailable/no-store.
+            states.set(tester.subject, 'badtest');
+            r = await idFeed(50);
+            assert.strictEqual(r.status, 503, r.text);
+            assert.strictEqual(r.json.code, 'feed.unavailable');
+            assert.strictEqual(r.headers.get('cache-control'), 'no-store');
+            assert.ok(!r.text.includes('Ordinary public goal'));
+            states.set(tester.subject, 'test');
+            r = await idFeed(50);
+            assert.strictEqual(r.status, 200, r.text);
+            assert.deepStrictEqual(r.json.items.map((i) => i.id), [gOrd.id]);
+            assert.deepStrictEqual(r.json.withdrawn, [{ id: gTest.id, type: 'goal' }]);
         });
     } finally { await id.close(); }
     done();

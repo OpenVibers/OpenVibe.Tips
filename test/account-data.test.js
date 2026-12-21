@@ -48,10 +48,15 @@ const envelope = (id, type, payload) => ({ event_id: id, event_type: type, sourc
     billing.fund(buyer.subject, 10_000);
     const tip = (user, body) => t.call('POST', '/api/v1/checkout', { user, body: { creator: 'alex', ...body } });
     let settled;
+    let alexGoal;
 
     try {
         await check('a creator, a supporter and moderators make their rows through the app', async () => {
-            assert.strictEqual((await t.call('POST', '/api/v1/goals', { user: alex, body: { title: 'Desk', target_amount: 100_000 } })).status, 201);
+            const created = await t.call('POST', '/api/v1/goals', { user: alex, body: { title: 'Desk', target_amount: 100_000 } });
+            assert.strictEqual(created.status, 201);
+            alexGoal = created.json.goal;
+            assert.strictEqual((await t.call('GET', '/api/v1/feed/public?limit=100', { token: null })).status, 200);
+            assert.strictEqual(await count('SELECT count(*) FROM tip_feed_publications WHERE goal_id = $1', [alexGoal.id]), 1);
             assert.strictEqual((await t.call('POST', '/api/v1/overlay-tokens', { user: alex, body: { scopes: ['alerts', 'goals'] } })).status, 201);
             await domain.moderation.addModerator(t.db, alex.subject, mod.subject, { name: 'Moddy', addedBy: alex.subject });
             await domain.moderation.addModerator(t.db, bea.subject, alex.subject, { name: 'Alex', addedBy: bea.subject });
@@ -91,6 +96,19 @@ const envelope = (id, type, payload) => ({ event_id: id, event_type: type, sourc
             assert.strictEqual(await count('SELECT count(*) FROM creator_tip_profiles WHERE creator_subject = $1', [bea.subject]), 1, 'bea stays');
             assert.deepStrictEqual(await domain.interactions.totals(t.db, alex.subject), before, 'the totals still reconcile');
             assert.strictEqual(await count('SELECT count(*) FROM tip_goals WHERE creator_subject = $1', a), 1, 'the goal stays: contributions reference it');
+            const ledgerCols = await t.db.many(`SELECT column_name FROM information_schema.columns
+                WHERE table_schema = current_schema() AND table_name = 'tip_feed_publications'`);
+            assert.ok(!ledgerCols.some((c) => c.column_name === 'creator_subject'), 'the feed ledger has no creator subject column to retain');
+            const ledger = await t.db.many('SELECT * FROM tip_feed_publications');
+            assert.ok(!JSON.stringify(ledger).includes(alex.subject), 'account erasure leaves no creator subject in the feed ledger');
+            assert.deepStrictEqual(ledger.map((r) => Object.keys(r).sort()), [['created_at', 'goal_id', 'withdrawn']]);
+            assert.strictEqual(await count('SELECT count(*) FROM tip_feed_publications WHERE goal_id = $1', [alexGoal.id]), 1, 'the goal id stays so the served card can still be withdrawn');
+            // Even without a profile, the tracked goal id is enough to withdraw the previously served card.
+            const feed = await t.call('GET', '/api/v1/feed/public?limit=100', { token: null });
+            assert.strictEqual(feed.status, 200, feed.text);
+            assert.ok(!feed.json.items.some((i) => i.id === alexGoal.id));
+            assert.ok(feed.json.withdrawn.some((w) => w.id === alexGoal.id && w.type === 'goal'));
+            assert.strictEqual(await t.db.value('SELECT withdrawn FROM tip_feed_publications WHERE goal_id = $1', [alexGoal.id]), true);
             const conf = stub.calls.filter((c) => c.url === '/internal/account-deletions/del_01JZ0000000000000000000DE1/confirmations');
             assert.strictEqual(conf.length, 1);
             assert.strictEqual(conf[0].body.erased.creator_tip_profiles, 1);

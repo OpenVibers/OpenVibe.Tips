@@ -8,9 +8,13 @@
  * Only what the creator's public page already shows: goals (active or closed) of creators whose page is
  * switched on (creator_tip_profiles.page_enabled = true). When Network identity is enabled
  * (accounts non-null), every involved creator is also resolved through Network's authority in one batch
- * (accounts.many) and missing, deleted, banned or merged accounts are rejected; an identity outage fails
- * closed with 503 feed.unavailable instead of serving rows or partial withdrawals. A page that is off
- * hides all its goals, and no goal of a missing or disabled profile leaves here. Each row becomes a
+ * (accounts.many) and missing, deleted, banned, merged or test (is_test) accounts are rejected; an
+ * identity outage fails closed with 503 feed.unavailable instead of serving rows or partial withdrawals.
+ * A page that is off hides all its goals, and no goal of a missing or disabled profile leaves here.
+ * Current public rows and page settings are read again after the identity lookup so a page switched off
+ * or goal amounts hidden while Network was answering never leaves from a stale snapshot. Feed answers
+ * are never shared-cacheable (Cache-Control: no-store), with ETag/304 kept for deterministic repeated
+ * polls. Each row becomes a
  * feed.item@1 with its canonical public goals page URL (https://openvibe.tips/u/<subject>/goals), the
  * cleaned title and a short plain-text line: public progress/status first (amounts only while the
  * creator's page setting goal_amounts is on; otherwise only the percentage, as on the page), then an
@@ -21,9 +25,10 @@
  * skipped, never fatal.
  *
  * Withdrawals and reconciliation: every item actually served in `items` is recorded in the internal
- * `tip_feed_publications` table (goal id, creator subject and withdrawn flag only, never content). A later
- * response includes `withdrawn: [{ type: 'goal', id }]` for every previously served goal that is no longer
- * eligible (page off, goal deleted/unsupported, creator missing/deleted/banned/merged), at every position
+ * `tip_feed_publications` table (goal id and withdrawn flag only, never content or a creator subject, so
+ * account erasure leaves no subject behind). A later response includes `withdrawn: [{ type: 'goal', id }]`
+ * for every previously served goal that is no longer eligible (page off, goal deleted/unsupported, creator
+ * missing/deleted/banned/merged/test), at every position
  * including the last/oldest item, an empty feed, rows beyond the page limit and conditional 304 refreshes.
  * Withdrawal always wins over `items` and `restored` before serialization and the ETag hash. Tracked rows
  * that are still eligible but outside the current page slice are returned in `restored: [item]` with their
@@ -61,12 +66,16 @@ const FEED_SQL = `SELECT g.id, g.creator_subject, g.title, g.description, g.targ
     JOIN creator_tip_profiles p ON p.creator_subject = g.creator_subject
     WHERE p.page_enabled = true AND g.status IN ('active', 'closed')
     ORDER BY g.created_at DESC, g.id DESC`;
-const TRACKED_SQL = `SELECT goal_id, creator_subject, withdrawn
-    FROM tip_feed_publications ORDER BY goal_id ASC`;
+// The ledger stores only goal ids and withdrawal flags; the creator subject (when the goal row still
+// exists) is derived from tip_goals for the identity batch, never retained in the ledger.
+const TRACKED_SQL = `SELECT t.goal_id, t.withdrawn, g.creator_subject
+    FROM tip_feed_publications t
+    LEFT JOIN tip_goals g ON g.id = t.goal_id
+    ORDER BY t.goal_id ASC`;
 const MARK_WITHDRAWN_SQL = `UPDATE tip_feed_publications SET withdrawn = true
     WHERE goal_id = ANY($1::text[]) AND withdrawn = false`;
-const INSERT_PUBLICATIONS_SQL = `INSERT INTO tip_feed_publications (goal_id, creator_subject)
-    SELECT * FROM unnest($1::text[], $2::text[]) ON CONFLICT (goal_id) DO NOTHING`;
+const INSERT_PUBLICATIONS_SQL = `INSERT INTO tip_feed_publications (goal_id)
+    SELECT * FROM unnest($1::text[]) ON CONFLICT (goal_id) DO NOTHING`;
 const CLEAR_WITHDRAWN_SQL = `UPDATE tip_feed_publications SET withdrawn = false
     WHERE goal_id = ANY($1::text[]) AND withdrawn = true`;
 
@@ -226,8 +235,8 @@ function personOf(people, subject) {
  *   list({ limit })  → newest public goals by created_at (then id), at most 1..100 rows (read-only)
  *   serve({ limit }) → { items, withdrawn, restored } read, authority filter, tracking and reconciliation
  *                      in one transaction
- *   handler          → GET /api/v1/feed/public (CORS *, cache 60 s, ETag/304, 503 feed.unavailable,
- *                      explicit withdrawals/restored)
+ *   handler          → GET /api/v1/feed/public (CORS *, Cache-Control no-store, ETag/304,
+ *                      503 feed.unavailable, explicit withdrawals/restored)
  */
 function createTipsFeed({ db, vibes = null, accounts = null, log = console, now = () => Date.now(), origin = ORIGIN, serve: serveForHandler = null } = {}) {
     if (!db || typeof db.many !== 'function') throw new TypeError('createTipsFeed: db.many is required');
@@ -251,7 +260,9 @@ function createTipsFeed({ db, vibes = null, accounts = null, log = console, now 
 
     function creatorValid(subject, people) {
         if (!ids.isSubjectId('user', subject)) return false;
-        return people == null ? true : personOf(people, subject) != null;
+        if (people == null) return true;
+        const person = personOf(people, subject);
+        return person != null && (typeof person !== 'object' || person.is_test !== true);
     }
 
     function eligibleEntries(rows, people) {
@@ -278,11 +289,23 @@ function createTipsFeed({ db, vibes = null, accounts = null, log = console, now 
         return subjects;
     }
 
+    /**
+     * Resolve Network identities once, then re-read the current public rows and page settings after the
+     * awaited authority call: page_enabled, goal_amounts, goal status/rows and contributions may have
+     * changed meanwhile. A fresh row of a creator not in `people` is rejected by creatorValid when identity
+     * is enabled, so nothing unchecked can slip in through the second read.
+     */
+    async function currentRowsAfterIdentities(initialRows, trackedRows = []) {
+        const people = await identitiesOf(subjectsOf(initialRows, trackedRows));
+        const rows = await db.many(FEED_SQL);
+        return { people, rows };
+    }
+
     async function list({ limit = DEFAULT_LIMIT } = {}) {
         const n = clampLimit(limit);
         await refreshScale();
-        const rows = await db.many(FEED_SQL);
-        const people = await identitiesOf(subjectsOf(rows, []));
+        const initialRows = await db.many(FEED_SQL);
+        const { people, rows } = await currentRowsAfterIdentities(initialRows);
         return eligibleEntries(rows, people).slice(0, n).map((entry) => entry.item);
     }
 
@@ -293,7 +316,7 @@ function createTipsFeed({ db, vibes = null, accounts = null, log = console, now 
         const n = clampLimit(limit);
         await refreshScale();
         return await db.tx(async () => {
-            const rows = await db.many(FEED_SQL);
+            const initialRows = await db.many(FEED_SQL);
             const trackedRows = await db.many(TRACKED_SQL);
             const tracked = [];
             for (const row of Array.isArray(trackedRows) ? trackedRows : []) {
@@ -302,8 +325,9 @@ function createTipsFeed({ db, vibes = null, accounts = null, log = console, now 
                 if (!ID_RE.test(id)) continue;
                 tracked.push({ id, creator_subject: typeof row.creator_subject === 'string' ? row.creator_subject : '', withdrawn: row.withdrawn === true });
             }
-            // One batched authority call covers current rows and previously served goals (including deleted ones).
-            const people = await identitiesOf(subjectsOf(rows, trackedRows));
+            // One batched authority call covers current rows and previously served goals still present in
+            // tip_goals; then re-read the public rows/settings before serving or reconciling anything.
+            const { people, rows } = await currentRowsAfterIdentities(initialRows, trackedRows);
             const eligible = eligibleEntries(rows, people);
             const eligibleById = new Map();
             for (const entry of eligible) eligibleById.set(entry.item.id, entry);
@@ -349,11 +373,7 @@ function createTipsFeed({ db, vibes = null, accounts = null, log = console, now 
             }
             if (items.length) {
                 const idsList = items.map((it) => it.id);
-                const subjectsList = items.map((it) => {
-                    const row = eligibleById.get(it.id) && eligibleById.get(it.id).row;
-                    return row && typeof row.creator_subject === 'string' ? row.creator_subject : '';
-                });
-                await db.query(INSERT_PUBLICATIONS_SQL, [idsList, subjectsList]);
+                await db.query(INSERT_PUBLICATIONS_SQL, [idsList]);
                 await db.query(CLEAR_WITHDRAWN_SQL, [idsList]);
             }
             return { items, withdrawn, restored: restoredItems };
@@ -407,7 +427,8 @@ function createTipsFeed({ db, vibes = null, accounts = null, log = console, now 
         sortItems(restored);
         const body = JSON.stringify({ site: SITE, site_name: clean(SITE_NAME, 40) || SITE, items, withdrawn, restored });
         const tag = `"${crypto.createHash('sha1').update(body).digest('base64url').slice(0, 27)}"`;
-        res.set({ 'Cache-Control': 'public, max-age=60', ETag: tag });
+        // Feeds are never shared-cacheable: a creator can turn the page or goal amounts off at any time.
+        res.set({ 'Cache-Control': 'no-store', ETag: tag });
         const inm = String((req.get && req.get('if-none-match')) || '').replace(/^W\//, '');
         if (inm && inm === tag) return res.status(304).end();
         const t = typeof now === 'function' ? Number(now()) : Number(now);

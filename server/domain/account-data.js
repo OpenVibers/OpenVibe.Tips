@@ -29,6 +29,8 @@ const TABLES = [
     { table: 'tip_moderator_invites', subject: 'creator_subject', file: null },
     { table: 'tip_moderator_invites', subject: 'used_by', file: null, erase: { anonymize: {} } },
     { table: 'tip_goals', subject: 'creator_subject', file: 'goals.json', columns: ['id', 'title', 'description', 'target_amount', 'currency', 'status', 'reached_at', 'closed_at', 'created_at'], erase: { keep: 'goal contributions (money records) reference them' } },
+    // tip_feed_publications has no person column: it keeps only the goal id and withdrawn flag, never the
+    // creator subject, so a previously served goal can still be withdrawn after the creator is erased.
     { table: 'tip_interactions', subject: 'creator_subject', file: 'tips-received.json', columns: ['id', 'kind', 'amount', 'currency', 'payment_state', 'settlement', 'origin', 'created_at', 'settled_at', 'reversed_at'], erase: { keep: money } },
     { table: 'paid_messages', subject: 'creator_subject', file: null, erase: { keep: money } },
     { table: 'paid_media_requests', subject: 'creator_subject', file: null, erase: { keep: money } },

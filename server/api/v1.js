@@ -84,8 +84,8 @@ function v1Router({ domain, apiAuth, limits, subjectAssertion }) {
 
     // ── Public network feed source (openvibe-shared/feed-source; plan 10c) ──
     // GET /api/v1/feed/public: anonymous, no capability, read by Network's site-feeds poller. Registered
-    // before the per-actor read limiter (one poll per open site on the poller's own schedule); the shared
-    // handler sets CORS *, a 60 s cache, ETag/304 and 503 feed.unavailable.
+    // before the per-actor read limiter (one poll per open site on the poller's own schedule); the handler
+    // sets CORS *, Cache-Control no-store (feeds are never shared-cacheable), ETag/304 and 503 feed.unavailable.
     r.get('/feed/public', createTipsFeed({ db, vibes: domain.vibes, accounts: domain.accounts, log: domain.log, now: domain.now }).handler);
 
     // Per-actor limits (api/actor-limits.js), after the credential and before any work: every read takes
