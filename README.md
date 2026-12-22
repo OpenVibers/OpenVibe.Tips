@@ -511,7 +511,7 @@ A placeholder is never counted as an implemented service.
 Part of the [OpenVibe network](https://openvibe.network). Built in the open by [OpenVibers](https://github.com/OpenVibers).
 
 <!-- versions:start -->
-- openvibe-contracts: v0.486.0
+- openvibe-contracts: v0.487.0
 - openvibe-sdk: v0.236.0
 - openvibe-shared: v4.487.0
 <!-- versions:end -->
