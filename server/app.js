@@ -23,6 +23,7 @@ const { http } = require('openvibe-contracts');
 const { isLoopbackDirect } = require('openvibe-shared/metrics');
 const cache = require('openvibe-shared/cache-policy');
 const { createIndexNow } = require('openvibe-shared/indexnow');
+const analytics = require('openvibe-sdk/analytics');
 const { loadConfig } = require('./config');
 const { openDb } = require('./db');
 const { createKeyProvider, createUserAuth } = require('./network');
@@ -74,6 +75,15 @@ function createApp(opts = {}) {
     const layout = createLayout({ config, release });
 
     const app = express();
+    // Request analytics (openvibe-sdk analytics.forService), before every route: null and nothing mounted without
+    // ANALYTICS_INGEST_URL or in a drill (TIPS_DRILL); null with one log line without the client secret or the visitor key.
+    const traffic = analytics.forService({
+        service: 'OpenVibe.Tips', baseUrl: config.baseUrl, networkUrl: config.network.internalUrl,
+        clientId: config.oauth.clientId, clientSecret: config.oauth.clientSecret, mounts: ['/api/v1', '/auth', '/internal'],
+        ingestUrl: config.analytics.ingestUrl, visitorKey: config.analytics.visitorKey, drill: config.analytics.drill,
+        log, ...(opts.fetchImpl ? { fetch: opts.fetchImpl } : {}),
+    });
+    if (traffic) app.use(traffic);
     // GET /openapi.json (SEO-3): this service's public API as OpenAPI 3.1, generated from the contracts
     // (openvibe-contracts); the operations they mark internal-only are left out.
     app.get('/openapi.json', (_req, res) => {
@@ -249,7 +259,7 @@ function createApp(opts = {}) {
             .send(layout.page({ title: 'Error', robots: 'noindex', body: pages.errorPage({ status: 500, title: 'Something went wrong', message: 'This one is on us. Please try again.' }) }));
     });
 
-    Object.assign(app.locals, { config, db, valkey, domain, keys, outbox, adapters, billing, vip, consumer, metrics, indexnow, accountData });
+    Object.assign(app.locals, { config, db, valkey, domain, keys, outbox, adapters, billing, vip, consumer, metrics, indexnow, accountData, traffic });
     return app;
 }
 
