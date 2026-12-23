@@ -75,6 +75,9 @@ function createDomain({ db, config, outbox, billing, adapters, valkey = null, no
     ctx.legacyWriteLink = identity.legacyWrite;
     ctx.requireTipRecipient = identity.requireAccount;
     ctx.accounts = config.networkUsernames ? identity : null;
+    // Public surfaces (the network feed) always verify creators' authoritative is_test flag through Network,
+    // independent of the optional username-rollout flag above.
+    ctx.feedAccounts = identity;
     ctx.profiles = createProfiles(ctx);
     ctx.sounds = createSounds(ctx);
     ctx.goals = createGoals(ctx);

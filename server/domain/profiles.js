@@ -29,7 +29,7 @@ const supportLinks = require('./support-links');
 const HANDLE_RE = /^[a-z0-9][a-z0-9_.-]{0,39}$/;
 // Paths the site itself uses; no creator page can take them.
 const RESERVED = new Set(['api', 'auth', 'overlay', 'internal', 'dashboard', 'receipts', 'assets', 'css', 'js', 'img', 'favicon.svg',
-    'robots.txt', 'sitemap.xml', 'llms.txt', 'feed.xml', 'atom.xml', 'release.json', 'manifest.webmanifest', 'terms', 'privacy', 'dmca', 'tos', 'about', 'help', 'goals', 'tips', 'admin', 'www',
+    'robots.txt', 'sitemap.xml', 'llms.txt', 'feed.xml', 'atom.xml', 'feed.json', 'release.json', 'manifest.webmanifest', 'terms', 'privacy', 'dmca', 'tos', 'about', 'help', 'goals', 'tips', 'admin', 'www',
     'moderate', 'supporters', 'metrics', 'start', 'updates', 'llms-full.txt', 'favicon.ico']);
 const VOICES = ['gary', 'brian', 'amy', 'emma', 'joey', 'justin', 'matthew', 'salli', 'kimberly', 'kendra', 'ivy', 'joanna'];
 
