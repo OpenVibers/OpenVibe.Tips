@@ -255,7 +255,10 @@ function createInteractions(ctx) {
         } catch (e) {
             if (e instanceof BillingCallError && !e.retryable) {
                 await ctx.tx(async (t) => await failPayment(t, await lock(t, i.id), e.code || 'billing.refused', e.message), MONEY);
-                fail(e.status === 409 ? 409 : 422, e.code || 'billing.refused', (e.body && e.body.detail) || 'Billing refused the checkout');
+                // Payments closed: Billing's own words travel on (details.payments), so a page or a relay shows them as they are.
+                const words = e.code === 'billing.payments_closed' && e.body && e.body.details && e.body.details.payments;
+                if (words && ctx.vibes && typeof ctx.vibes.stale === 'function') ctx.vibes.stale();
+                fail(e.status === 409 ? 409 : 422, e.code || 'billing.refused', (e.body && e.body.detail) || 'Billing refused the checkout', words ? { payments: words } : undefined);
             }
             fail(502, 'tips.billing_unavailable', 'checkout is unavailable right now; nothing was charged — try again shortly');
         }

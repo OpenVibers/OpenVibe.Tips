@@ -685,6 +685,10 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
         // independently verify the pinned recipient before any payment work.
         if (!domain.accounts) await domain.requireTipRecipient(p.creator_subject);
         const key = /^form-[A-Za-z0-9_-]{8,40}$/.test(String(b.idem || '')) ? `form:${req.viewer.subject}:${b.idem}` : null;
+        // Payments closed (Billing's /rates, read just before this): the form again with Billing's words where the
+        // checkout was, and nothing made or sent. A form opened before the close lands here too.
+        const funding = b.pay_with === 'checkout' ? 'checkout' : 'credit';
+        if (funding === 'checkout' && pages.paymentsClosed()) return await creatorView(req, res, { values: { ...values, pay_with: 'credit' }, status: 409 });
         try {
             const input = {
                 kind: b.kind || 'tip', amount: b.amount, message: b.message, goal_id: b.goal_id || undefined,
@@ -693,14 +697,15 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
                 sound: b.kind === 'sound' ? { id: b.sound_id } : undefined,
                 privacy: { anonymous: values.anonymous, hide_amount: values.hide_amount, private_message: values.private_message },
             };
-            const funding = b.pay_with === 'checkout' ? 'checkout' : 'credit';
             const { interaction, replay } = await interactions.request(p, input, { supporter: req.viewer.subject, supporterName: domain.accounts ? null : b.supporter_name || req.viewer.name, funding, idempotencyKey: key });
             let i = interaction;
             if (!replay) {
                 if (funding === 'credit') {
                     const out = await interactions.transfer(i);
                     if (out.refused) {
-                        const msg = out.refused === 'billing.insufficient_funds' ? 'Your Vibes balance is too low for this. Pay by checkout instead, or top up on OpenVibe.Live.' : `Billing refused this tip (${out.refused}).`;
+                        // Closed, no checkout or top-up to point at: the form shows Billing's words instead.
+                        const low = pages.paymentsClosed() ? 'Your Vibes balance is too low for this.' : 'Your Vibes balance is too low for this. Pay by checkout instead, or top up on OpenVibe.Live.';
+                        const msg = out.refused === 'billing.insufficient_funds' ? low : `Billing refused this tip (${out.refused}).`;
                         return await creatorView(req, res, { values, error: msg, status: 409 });
                     }
                 } else {
@@ -710,6 +715,12 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
             }
             return res.redirect(303, `/receipts/${i.id}`);
         } catch (e) {
+            // Billing closed payments after Tips last asked: ask again, and show its words rather than an error.
+            if (e instanceof TipsError && e.code === 'billing.payments_closed') {
+                domain.vibes.stale();
+                await domain.vibes.fresh();
+                if (pages.paymentsClosed()) return await creatorView(req, res, { values: { ...values, pay_with: 'credit' }, status: 409 });
+            }
             if (e instanceof TipsError) return await creatorView(req, res, { values, error: e.detail || e.message, status: e.status >= 500 ? 502 : 400 });
             return next(e);
         }

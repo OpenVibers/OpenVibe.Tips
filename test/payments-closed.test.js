@@ -1,0 +1,147 @@
+'use strict';
+// Payments closed (the owner, 12-23): Billing says `payments.open: false` in GET /api/v1/rates with its own two
+// sentences. While closed, the tip form and a pending checkout's receipt show those words where the checkout was, never
+// an error or a dead button; paying from a Vibes balance still works. Open again, the checkout comes back by itself.
+// Billing not answering (or an older Billing without the field) counts as closed, with plain words.
+const assert = require('assert');
+const { boot, check, done } = require('./helpers/app');
+const { createVibesScale, readPayments } = require('../server/vibes-scale');
+
+// Not Billing's real sentences: the page must show whatever Billing says, not a copy kept here.
+const WORDS = { title: 'Test title from Billing', message: 'Test message from Billing, two sentences. The second one.' };
+
+(async () => {
+    await check('Billing\'s answer: open only on open: true; an error, a missing field or no words are closed', async () => {
+        assert.deepStrictEqual(readPayments({ open: true }), { open: true });
+        assert.deepStrictEqual(readPayments({ open: false, ...WORDS }), { open: false, ...WORDS });
+        for (const odd of [undefined, null, {}, { open: 'true' }, { open: 1 }, { open: false }, { open: false, title: 'only a title' }]) {
+            assert.deepStrictEqual(readPayments(odd), { open: false, title: null, message: null }, JSON.stringify(odd));
+        }
+        let t = 0; let asked = 0; let answer = { vibes_scale: 2, payments: { open: true } };
+        const v = createVibesScale({ billing: { rates: async () => { asked++; if (answer instanceof Error) throw answer; return answer; } }, now: () => t, log: { warn() {} } });
+        assert.strictEqual(v.payments.open, false, 'closed until Billing first answers');
+        await v.fresh();
+        assert.strictEqual(v.payments.open, true);
+        answer = new Error('down'); t += 300_000;
+        await v.fresh();
+        assert.deepStrictEqual([v.payments.open, v.scale], [false, 2], 'Billing away: no checkout, the scale stands');
+        answer = { vibes_scale: 2, payments: { open: true } }; t += 30_000;
+        await v.fresh();
+        assert.deepStrictEqual([asked, v.payments.open], [3, true], 'asked again 30 s after a failure, not five minutes');
+
+        // Two at once: a stale() while an ask is out must not be undone by that older answer.
+        let release; answer = new Promise((r) => { release = r; });
+        const slow = createVibesScale({ billing: { rates: async () => { asked++; return await answer; } }, now: () => t, log: { warn() {} } });
+        const first = slow.fresh();
+        slow.stale();
+        release({ vibes_scale: 2, payments: { open: true } });
+        await first;
+        answer = Promise.resolve({ vibes_scale: 2, payments: { open: false, ...WORDS } });
+        const before = asked;
+        await slow.fresh();
+        assert.deepStrictEqual([asked - before, slow.payments.open, slow.payments.title], [1, false, WORDS.title], 'asked again after a stale() that raced an ask');
+    });
+
+    const t = await boot();
+    const { billing, domain } = t;
+    const alex = await t.creator('alex', { settings: { headline: 'Synth nights' } });
+    const viewer = t.network.newUser('viewer');
+    billing.fund(viewer.subject, 1000);
+    const cookie = (u) => `ov_token=${t.network.signUser(u)}`;
+    const get = async (p, u) => { const r = await fetch(t.base + p, { headers: u ? { Cookie: cookie(u) } : {}, redirect: 'manual' }); return { status: r.status, headers: r.headers, text: await r.text() }; };
+    const post = async (p, u, form) => {
+        const r = await fetch(t.base + p, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...(u ? { Cookie: cookie(u) } : {}) }, body: new URLSearchParams(form).toString() });
+        return { status: r.status, headers: r.headers, text: await r.text() };
+    };
+    const field = (html, name) => { const m = html.match(new RegExp(`name="${name}" value="([^"]*)"`)); return m ? m[1] : null; };
+    const count = async () => Number(await t.db.value('SELECT count(*) FROM tip_interactions'));
+    const intentCalls = () => billing.calls.filter((c) => c.url === '/api/v1/intents').length;
+    const fiveMinutes = () => { t.clock.offset += 301_000; };
+    const closedForm = (html) => /class="pay-closed"/.test(html) && !/name="pay_with" value="checkout"/.test(html) && !/data-pay-quote/.test(html);
+    const send = (page, over) => post(`/u/${alex.subject}/tip`, viewer, { creator_subject: alex.subject, csrf: field(page.text, 'csrf'), idem: field(page.text, 'idem'), kind: 'tip', amount: '200', ...over });
+
+    let pending = null;
+    await check('open: the checkout is offered and a pending checkout\'s receipt links to it', async () => {
+        const page = await get(`/u/${alex.subject}`, viewer);
+        assert.ok(/name="pay_with" value="checkout"/.test(page.text) && !/pay-closed/.test(page.text), 'the checkout, no notice');
+        const co = await send(page, { pay_with: 'checkout', provider: 'stripe' });
+        assert.strictEqual(co.status, 303, co.text.slice(0, 300));
+        pending = (await t.db.value('SELECT id FROM tip_interactions ORDER BY created_at DESC LIMIT 1'));
+        assert.match((await get(`/receipts/${pending}`, viewer)).text, /Continue to checkout/);
+    });
+
+    await check('closed: Billing\'s words where the checkout was; the balance still pays; a form opened before the close makes nothing', async () => {
+        const opened = await get(`/u/${alex.subject}`, viewer);   // opened while open
+        billing.state.payments = { open: false, ...WORDS };
+        fiveMinutes();
+        const page = await get(`/u/${alex.subject}`, viewer);
+        assert.ok(closedForm(page.text), 'no checkout to pick, no price line');
+        assert.ok(page.text.includes(WORDS.title) && page.text.includes(WORDS.message), 'Billing\'s own words');
+        assert.match(page.text, /name="pay_with" value="credit" checked/);
+        assert.match(page.text, /<button type="submit" class="btn">Send<\/button>/, 'Send stays: the balance pays');
+        assert.ok(!/class="notice error"/.test(page.text));
+
+        const [n, asked] = [await count(), intentCalls()];
+        const late = await send(opened, { pay_with: 'checkout', provider: 'stripe', message: 'kept' });
+        assert.strictEqual(late.status, 409);
+        assert.ok(closedForm(late.text) && late.text.includes(WORDS.message), 'the form again with the words');
+        assert.ok(!/class="notice error"/.test(late.text), 'not an error');
+        assert.match(late.text, />kept<\/textarea>/, 'what was typed is kept');
+        assert.deepStrictEqual([await count(), intentCalls()], [n, asked], 'no interaction, no intent at Billing');
+
+        const credit = await send(page, { pay_with: 'credit', amount: '150' });
+        assert.strictEqual(credit.status, 303, credit.text.slice(0, 300));
+        assert.match(credit.headers.get('location'), /^\/receipts\//, 'spending Vibes works');
+
+        const low = await send(page, { pay_with: 'credit', amount: '99999', idem: 'form-closed-low-0001' });
+        assert.strictEqual(low.status, 409);
+        assert.match(low.text, /balance is too low for this\./);
+        assert.ok(!/Pay by checkout instead|top up/.test(low.text), 'no checkout or top-up to point at while closed');
+
+        const receipt = await get(`/receipts/${pending}`, viewer);
+        assert.ok(!/Continue to checkout/.test(receipt.text) && receipt.text.includes(WORDS.title), 'the receipt: words, not a dead link');
+    });
+
+    await check('the API: Billing\'s refusal carries its words on', async () => {
+        const r = await t.call('POST', '/api/v1/checkout', { user: viewer, body: { creator: 'alex', amount: 150, pay_with: 'checkout', provider: 'stripe' } });
+        assert.deepStrictEqual([r.status, r.json.code], [409, 'billing.payments_closed'], r.text);
+        assert.deepStrictEqual(r.json.details.payments, { open: false, ...WORDS });
+    });
+
+    await check('open again: the checkout comes back by itself', async () => {
+        billing.state.payments = { open: true };
+        fiveMinutes();
+        const page = await get(`/u/${alex.subject}`, viewer);
+        assert.ok(/name="pay_with" value="checkout"/.test(page.text) && !/pay-closed/.test(page.text));
+        assert.match((await get(`/receipts/${pending}`, viewer)).text, /Continue to checkout/);
+    });
+
+    await check('closed after Tips last asked: Billing refuses, and the form shows its words, not an error', async () => {
+        const page = await get(`/u/${alex.subject}`, viewer);
+        billing.state.payments = { open: false, ...WORDS };   // Tips' answer is still "open"
+        const r = await send(page, { pay_with: 'checkout', provider: 'stripe' });
+        assert.strictEqual(r.status, 409);
+        assert.ok(closedForm(r.text) && r.text.includes(WORDS.title), r.text.slice(0, 400));
+        assert.ok(!/class="notice error"/.test(r.text));
+        assert.ok(closedForm((await get(`/u/${alex.subject}`, viewer)).text), 'and stays closed');
+    });
+
+    await check('Billing not answering, or an older Billing without the field: closed, in plain words', async () => {
+        billing.state.payments = { open: true };
+        billing.state.ratesDown = true;
+        fiveMinutes();
+        const down = await get(`/u/${alex.subject}`, viewer);
+        assert.strictEqual(down.status, 200);
+        assert.ok(closedForm(down.text), 'no checkout while Billing is away');
+        assert.match(down.text, /Checkout is not available right now/);
+        assert.ok(!down.text.includes(WORDS.title));
+        billing.state.ratesDown = false;
+        billing.state.payments = null;
+        fiveMinutes();
+        assert.ok(closedForm((await get(`/u/${alex.subject}`, viewer)).text), 'no payments field is not "open"');
+        billing.state.payments = undefined;
+        domain.vibes.stale();
+    });
+
+    done();
+})();
