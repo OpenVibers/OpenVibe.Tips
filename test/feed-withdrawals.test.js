@@ -399,7 +399,7 @@ const sortedWithdrawn = (list) => [...list].sort((a, b) => a.type.localeCompare(
                 standin.onLookup = async (setRows) => { await new Promise((resolve) => setImmediate(resolve)); setRows([]); };
                 const out = await h.feed.serve({ limit: 1 });
                 standin.onLookup = null;
-                assert.deepStrictEqual(h.events, ['rows', 'tracked', 'lookup', 'rows'], 'public rows are read again after the identity lookup');
+                assert.deepStrictEqual(h.events, ['rows', 'tracked', 'lookup', 'rows', 'tracked'], 'public rows are read again after the identity lookup');
                 assert.deepStrictEqual(out.items, []);
                 assert.deepStrictEqual(out.restored, []);
                 assert.deepStrictEqual(out.withdrawn, sortedWithdrawn([
@@ -418,7 +418,7 @@ const sortedWithdrawn = (list) => [...list].sort((a, b) => a.type.localeCompare(
                     setRows(initial.map((r) => ({ ...r, page_settings: { goal_amounts: false } })));
                 };
                 const out = await h.feed.serve({ limit: 1 });
-                assert.deepStrictEqual(h.events, ['rows', 'tracked', 'lookup', 'rows']);
+                assert.deepStrictEqual(h.events, ['rows', 'tracked', 'lookup', 'rows', 'tracked']);
                 assert.deepStrictEqual(out.items.map((i) => i.id), [newId]);
                 assert.deepStrictEqual(out.restored.map((i) => i.id), [oldId]);
                 assert.ok(out.items[0].text.startsWith('0% funded · Race new page secret description.'), out.items[0].text);
@@ -436,12 +436,32 @@ const sortedWithdrawn = (list) => [...list].sort((a, b) => a.type.localeCompare(
                     setRows([row(oldId, 'Race restored page secret', '2026-12-01T10:00:00.000Z', { goal_amounts: true }, 'draft')]);
                 };
                 const out = await h.feed.serve({ limit: 50 });
-                assert.deepStrictEqual(h.events, ['rows', 'tracked', 'lookup', 'rows']);
+                assert.deepStrictEqual(h.events, ['rows', 'tracked', 'lookup', 'rows', 'tracked']);
                 assert.deepStrictEqual(out.items, []);
                 assert.deepStrictEqual(out.restored, []);
                 assert.deepStrictEqual(out.withdrawn, sortedWithdrawn([
                     { id: statusId, type: 'goal' }, { id: oldId, type: 'goal' },
                 ]));
+            }
+
+            // A goal of a creator the lookup did not cover (served by a concurrent poll meanwhile) is neither
+            // served nor withdrawn on this poll: it is decided on the next one, with its creator looked up.
+            {
+                const otherSubject = 'usr_01JQ8Z6K6M0V8Y2Q3R4S5T6V7X';
+                const lateId = `tgoal_${'0'.repeat(24)}racelate1`;
+                const h = standin([row(oldId, 'Race restored page secret', '2026-12-01T10:00:00.000Z')], [[oldId, false]]);
+                standin.onLookup = async (setRows) => {
+                    setRows([
+                        { ...row(lateId, 'Late creator goal', '2026-12-11T10:00:00.000Z'), creator_subject: otherSubject },
+                        row(oldId, 'Race restored page secret', '2026-12-01T10:00:00.000Z'),
+                    ]);
+                    h.flags.set(lateId, false);
+                };
+                const out = await h.feed.serve({ limit: 50 });
+                standin.onLookup = null;
+                assert.deepStrictEqual(out.items.map((i) => i.id), [oldId]);
+                assert.deepStrictEqual(out.withdrawn, [], 'an unlooked creator is not withdrawn for want of an answer');
+                assert.strictEqual(h.flags.get(lateId), false);
             }
 
             // list() also uses the fresh settings after the awaited lookup.
@@ -506,11 +526,15 @@ const sortedWithdrawn = (list) => [...list].sort((a, b) => a.type.localeCompare(
     const states = new Map();
     const batchCalls = [];
     let batchFault = null;
+    let batchDelay = 0;
+    let onBatch = null;
     const fetchImpl = async (url, init = {}) => {
         const u = new URL(String(url));
         if (u.pathname === '/internal/identity/resolve-batch' && init.method === 'POST') {
             const body = JSON.parse(init.body || '{}');
             batchCalls.push(Array.isArray(body.subject_ids) ? [...body.subject_ids] : []);
+            if (onBatch) onBatch();
+            if (batchDelay) await new Promise((resolve) => setTimeout(resolve, batchDelay));
             if (batchFault === '503') return new Response('', { status: 503 });
             if (batchFault === 'offline') throw new TypeError('fetch failed');
             const res = await fetch(url, init);
@@ -731,6 +755,38 @@ const sortedWithdrawn = (list) => [...list].sort((a, b) => a.type.localeCompare(
             assert.strictEqual(r.status, 200, r.text);
             assert.deepStrictEqual(r.json.items.map((i) => i.id), [gOrd.id]);
             assert.deepStrictEqual(r.json.withdrawn, [{ id: gTest.id, type: 'goal' }]);
+        });
+
+        await check('a slow Network answer never holds a database transaction open (other queries keep running)', async () => {
+            states.clear();
+            const slow = await id.creator('islow');
+            await idGoal(slow, { title: 'Slow identity goal', description: 'Slow.', target_amount: 1000 });
+            const realTx = id.db.tx;
+            let open = 0;
+            const openDuringLookup = [];
+            id.db.tx = async (...args) => {
+                open += 1;
+                try { return await realTx.apply(id.db, args); } finally { open -= 1; }
+            };
+            onBatch = () => openDuringLookup.push(open);
+            batchDelay = 1500;
+            try {
+                const polling = idFeed(50);
+                await new Promise((resolve) => setTimeout(resolve, 200));
+                const started = Date.now();
+                assert.strictEqual(await id.db.value('SELECT 1'), 1);
+                const waited = Date.now() - started;
+                const r = await polling;
+                assert.strictEqual(r.status, 200, r.text);
+                assert.ok(r.json.items.some((i) => i.title === 'Slow identity goal'));
+                assert.ok(openDuringLookup.length >= 1);
+                assert.deepStrictEqual(openDuringLookup, openDuringLookup.map(() => 0), 'Network is asked with no transaction open');
+                assert.ok(waited < 700, `an unrelated query waited ${waited} ms for the feed's Network lookup`);
+            } finally {
+                id.db.tx = realTx;
+                onBatch = null;
+                batchDelay = 0;
+            }
         });
     } finally { await id.close(); }
     done();
