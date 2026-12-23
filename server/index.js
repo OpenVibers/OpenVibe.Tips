@@ -28,7 +28,8 @@ const { startSubscriptions } = require('openvibe-sdk/account-data');
 /**
  * The process stop (openvibe-sdk/service, plan T1): the job timers and the relays stop taking new
  * work (they ran before the old server.close), the HTTP drain runs (defaults 4000/5000), then the
- * database and Valkey close; past the deadline the process exits 0, as the hand-rolled 5 s timer did.
+ * database and Valkey close and request analytics flushes last (within its own 1 s); past the
+ * deadline the process exits 0, as the hand-rolled 5 s timer did.
  * Exported so a test can inject `exit` and `signals: false`.
  */
 function createLifecycle({ server, app, timers = [], exit, signals, extra = [] } = {}) {
@@ -42,7 +43,7 @@ function createLifecycle({ server, app, timers = [], exit, signals, extra = [] }
             () => outbox.stop(),
             ...extra,
         ],
-        close: [async () => { if (app.locals.telemetryRetention) await app.locals.telemetryRetention.stop(); await telemetry.stop(); }, () => db.close(), () => { if (valkey) return valkey.close(); }],
+        close: [async () => { if (app.locals.telemetryRetention) await app.locals.telemetryRetention.stop(); await telemetry.stop(); }, () => db.close(), () => { if (valkey) return valkey.close(); }, () => app.locals.traffic?.stop()],
     });
 }
 
