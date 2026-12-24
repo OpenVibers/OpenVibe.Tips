@@ -684,12 +684,20 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
         // Even before the projection rollout, a previously opened form must
         // independently verify the pinned recipient before any payment work.
         if (!domain.accounts) await domain.requireTipRecipient(p.creator_subject);
-        const key = /^form-[A-Za-z0-9_-]{8,40}$/.test(String(b.idem || '')) ? `form:${req.viewer.subject}:${b.idem}` : null;
-        // Payments closed (Billing's /rates, read just before this): the form again with Billing's words where the
-        // checkout was, and nothing made or sent. A form opened before the close lands here too.
+        // No form key, no payment: without one a second press of Send could not be told from a new tip and would pay
+        // twice. Every tip form carries a key (pages.tipForm); one without is not ours, or broken.
+        if (!/^form-[A-Za-z0-9_-]{8,40}$/.test(String(b.idem || ''))) return await creatorView(req, res, { values, error: 'That form expired. Please send it again.', status: 400 });
+        const key = `form:${req.viewer.subject}:${b.idem}`;
         const funding = b.pay_with === 'checkout' ? 'checkout' : 'credit';
-        if (funding === 'checkout' && pages.paymentsClosed()) return await creatorView(req, res, { values: { ...values, pay_with: 'credit' }, status: 409 });
         try {
+            // Payments closed (Billing's /rates, read just before this): the form again with Billing's words where the
+            // checkout was, and nothing made or sent. A form opened before the close lands here too. A form already
+            // sent is not new: its receipt, as on any retry, never a fresh form that could pay a second time.
+            if (funding === 'checkout' && pages.paymentsClosed()) {
+                const prev = await interactions.replayOf(p, { supporter: req.viewer.subject, idempotencyKey: key });
+                if (prev) return res.redirect(303, `/receipts/${prev.id}`);
+                return await creatorView(req, res, { values: { ...values, pay_with: 'credit' }, status: 409 });
+            }
             const input = {
                 kind: b.kind || 'tip', amount: b.amount, message: b.message, goal_id: b.goal_id || undefined,
                 tts: b.kind === 'tts' ? { text: b.tts_text || b.message, voice: b.tts_voice } : undefined,
@@ -717,7 +725,7 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
         } catch (e) {
             // Billing closed payments after Tips last asked: ask again, and show its words rather than an error.
             if (e instanceof TipsError && e.code === 'billing.payments_closed') {
-                domain.vibes.stale();
+                domain.vibes.stale(e.extra && e.extra.payments);
                 await domain.vibes.fresh();
                 if (pages.paymentsClosed()) return await creatorView(req, res, { values: { ...values, pay_with: 'credit' }, status: 409 });
             }

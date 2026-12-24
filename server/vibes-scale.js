@@ -14,7 +14,8 @@
  *   payments               whether a checkout may be offered (the owner, 12-22/12-23: payments are closed for now):
  *                          { open: true } only when Billing's last answer says so; otherwise { open: false, title,
  *                          message } with Billing's own words, or null words when Billing did not answer or sent none
- *   stale()                ask Billing again on the next fresh() (Billing refused a checkout as closed)
+ *   stale(words)           closed now (with Billing's words, if any), and ask Billing again on the next fresh()
+ *                          (Billing refused a checkout as closed)
  */
 const EVERY_MS = 300_000;
 // After a failed ask: closed until Billing answers, so ask again sooner than five minutes.
@@ -82,7 +83,9 @@ function createVibesScale({ billing = null, now = Date.now, log = console } = {}
         fresh,
         get scale() { return scale; },
         get payments() { return payments; },
-        stale() { generation++; at = -Infinity; },
+        // Closed from now: a page rendered before the fresh answer lands must not offer the checkout Billing just
+        // refused. Billing's words, when the refusal carried them; the fresh answer decides after that.
+        stale(p) { generation++; at = -Infinity; payments = readPayments(p && typeof p === 'object' ? { ...p, open: false } : null); },
         get step() { return scale === 2 ? '0.01' : '1'; },
         text(units) {
             const n = Math.round(Number(units) || 0);

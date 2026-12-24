@@ -74,6 +74,24 @@ const WORDS = { title: 'Test title from Billing', message: 'Test message from Bi
         assert.deepStrictEqual([r2.length, w.payments.title], [2, WORDS.title]);
     });
 
+    await check('a refusal closes the checkout at once: a page between the refusal and the fresh answer sees no checkout', async () => {
+        const replies = [];
+        const v = createVibesScale({ billing: { rates: () => new Promise((r) => replies.push(r)) }, now: () => 0, log: { warn() {} } });
+        const first = v.fresh();
+        replies[0]({ vibes_scale: 2, payments: { open: true } });
+        await first;
+        assert.strictEqual(v.payments.open, true, 'open, as Billing last said');
+        v.stale({ open: true, ...WORDS });   // a refusal's words: closed whatever they say about open
+        assert.deepStrictEqual(v.payments, { open: false, ...WORDS }, 'closed with Billing\'s words before any new answer');
+        const asking = v.fresh();
+        assert.strictEqual(v.payments.open, false, 'still closed while the new ask is out');
+        replies[1]({ vibes_scale: 2, payments: { open: true } });
+        await asking;
+        assert.strictEqual(v.payments.open, true, 'the new answer decides');
+        v.stale();
+        assert.deepStrictEqual(v.payments, { open: false, title: null, message: null }, 'no words: closed, in plain words');
+    });
+
     const t = await boot();
     const { billing, domain } = t;
     const alex = await t.creator('alex', { settings: { headline: 'Synth nights' } });
@@ -93,8 +111,10 @@ const WORDS = { title: 'Test title from Billing', message: 'Test message from Bi
     const send = (page, over) => post(`/u/${alex.subject}/tip`, viewer, { creator_subject: alex.subject, csrf: field(page.text, 'csrf'), idem: field(page.text, 'idem'), kind: 'tip', amount: '200', ...over });
 
     let pending = null;
+    let sentForm = null;   // the form the open checkout was sent from, to send again once closed
     await check('open: the checkout is offered and a pending checkout\'s receipt links to it', async () => {
         const page = await get(`/u/${alex.subject}`, viewer);
+        sentForm = page;
         assert.ok(/name="pay_with" value="checkout"/.test(page.text) && !/pay-closed/.test(page.text), 'the checkout, no notice');
         const co = await send(page, { pay_with: 'checkout', provider: 'stripe' });
         assert.strictEqual(co.status, 303, co.text.slice(0, 300));
@@ -121,6 +141,12 @@ const WORDS = { title: 'Test title from Billing', message: 'Test message from Bi
         assert.match(late.text, />kept<\/textarea>/, 'what was typed is kept');
         assert.deepStrictEqual([await count(), intentCalls()], [n, asked], 'no interaction, no intent at Billing');
 
+        // The same form sent again (a retry, a second press, Back and Send) is not a new checkout: its receipt, as when
+        // open, never a fresh form with the balance picked that would pay a second time.
+        const again = await send(sentForm, { pay_with: 'checkout', provider: 'stripe' });
+        assert.deepStrictEqual([again.status, again.headers.get('location')], [303, `/receipts/${pending}`], again.text.slice(0, 300));
+        assert.deepStrictEqual([await count(), intentCalls()], [n, asked], 'nothing new made or asked');
+
         const credit = await send(page, { pay_with: 'credit', amount: '150' });
         assert.strictEqual(credit.status, 303, credit.text.slice(0, 300));
         assert.match(credit.headers.get('location'), /^\/receipts\//, 'spending Vibes works');
@@ -134,10 +160,39 @@ const WORDS = { title: 'Test title from Billing', message: 'Test message from Bi
         assert.ok(!/Continue to checkout/.test(receipt.text) && receipt.text.includes(WORDS.title), 'the receipt: words, not a dead link');
     });
 
+    await check('a tip form without a valid key pays nothing: twice the same press could not be told from two tips', async () => {
+        const page = await get(`/u/${alex.subject}`, viewer);
+        const [n, moved] = [await count(), billing.transfers().length];
+        for (const idem of [undefined, '', 'nope', 'form-short', `form-${'x'.repeat(41)}`, 'form-bad key!!']) {
+            const form = { creator_subject: alex.subject, csrf: field(page.text, 'csrf'), kind: 'tip', amount: '10', pay_with: 'credit' };
+            if (idem !== undefined) form.idem = idem;
+            for (let k = 0; k < 2; k++) {
+                const r = await post(`/u/${alex.subject}/tip`, viewer, form);
+                assert.strictEqual(r.status, 400, `${idem}: ${r.text.slice(0, 200)}`);
+                assert.match(r.text, /That form expired\. Please send it again\./);
+                assert.match(r.text, /name="idem" value="form-/, 'a fresh form to send from');
+            }
+        }
+        assert.deepStrictEqual([await count(), billing.transfers().length], [n, moved], 'no interaction, no transfer');
+    });
+
     await check('the API: Billing\'s refusal carries its words on', async () => {
         const r = await t.call('POST', '/api/v1/checkout', { user: viewer, body: { creator: 'alex', amount: 150, pay_with: 'checkout', provider: 'stripe' } });
         assert.deepStrictEqual([r.status, r.json.code], [409, 'billing.payments_closed'], r.text);
         assert.deepStrictEqual(r.json.details.payments, { open: false, ...WORDS });
+    });
+
+    await check('the API: a refusal closes the checkout on the pages at once, before Billing is asked again', async () => {
+        billing.state.payments = { open: true };
+        fiveMinutes();
+        await get(`/u/${alex.subject}`, viewer);
+        assert.strictEqual(domain.vibes.payments.open, true, 'open, as Tips last heard');
+        billing.state.payments = { open: false, ...WORDS };   // closed after that answer
+        const r = await t.call('POST', '/api/v1/checkout', { user: viewer, body: { creator: 'alex', amount: 150, pay_with: 'checkout', provider: 'stripe' } });
+        assert.deepStrictEqual([r.status, r.json.code], [409, 'billing.payments_closed'], r.text);
+        // The API does not ask Billing's /rates: the refusal alone must have closed it, with Billing's words.
+        assert.deepStrictEqual(domain.vibes.payments, { open: false, ...WORDS });
+        assert.ok(require('../server/web/pages').paymentsClosed(), 'a page rendered now offers no checkout');
     });
 
     await check('open again: the checkout comes back by itself', async () => {
