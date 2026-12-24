@@ -42,6 +42,38 @@ const WORDS = { title: 'Test title from Billing', message: 'Test message from Bi
         assert.deepStrictEqual([asked - before, slow.payments.open, slow.payments.title], [1, false, WORDS.title], 'asked again after a stale() that raced an ask');
     });
 
+    await check('a refusal while an older ask is out: the form waits for a new answer, and the older one lands without effect', async () => {
+        // A page started the five-minute ask (Billing still said open); a checkout is refused as closed meanwhile, and
+        // the form asks again (stale(), then fresh()) before it shows the notice.
+        const replies = [];
+        const v = createVibesScale({ billing: { rates: () => new Promise((r) => replies.push(r)) }, now: () => 0, log: { warn() {} } });
+        const older = v.fresh();
+        v.stale();
+        const newer = v.fresh();
+        assert.strictEqual(replies.length, 2, 'a new ask, not the older one joined');
+        replies[1]({ vibes_scale: 2, payments: { open: false, ...WORDS } });
+        await newer;
+        assert.deepStrictEqual([v.payments.open, v.payments.title], [false, WORDS.title], 'the form reads the newer answer');
+        replies[0]({ vibes_scale: 2, payments: { open: true } });
+        await older;
+        assert.deepStrictEqual([v.payments.open, v.payments.title], [false, WORDS.title], 'the older "open" arriving late does not reopen the checkout');
+        await v.fresh();
+        assert.strictEqual(replies.length, 2, 'the newer answer stands for five minutes: no extra ask');
+
+        // The other order: the older answer first, then the newer one.
+        const r2 = [];
+        const w = createVibesScale({ billing: { rates: () => new Promise((r) => r2.push(r)) }, now: () => 0, log: { warn() {} } });
+        const o2 = w.fresh();
+        w.stale();
+        const n2 = w.fresh();
+        r2[0]({ vibes_scale: 2, payments: { open: true } });
+        await o2;
+        assert.strictEqual(w.payments.open, false, 'an answer older than the refusal opens nothing');
+        r2[1]({ vibes_scale: 2, payments: { open: false, ...WORDS } });
+        await n2;
+        assert.deepStrictEqual([r2.length, w.payments.title], [2, WORDS.title]);
+    });
+
     const t = await boot();
     const { billing, domain } = t;
     const alex = await t.creator('alex', { settings: { headline: 'Synth nights' } });
@@ -124,6 +156,44 @@ const WORDS = { title: 'Test title from Billing', message: 'Test message from Bi
         assert.ok(closedForm(r.text) && r.text.includes(WORDS.title), r.text.slice(0, 400));
         assert.ok(!/class="notice error"/.test(r.text));
         assert.ok(closedForm((await get(`/u/${alex.subject}`, viewer)).text), 'and stays closed');
+    });
+
+    await check('refused as closed while another page\'s older ask is still out: the notice, not an error beside a checkout', async () => {
+        billing.state.payments = { open: true };
+        fiveMinutes();
+        const page = await get(`/u/${alex.subject}`, viewer);
+        assert.ok(/name="pay_with" value="checkout"/.test(page.text), 'open, as Tips last heard');
+        const { rates, createIntent } = domain.billing;
+        let release; const held = new Promise((r) => { release = r; });
+        let other = null;
+        // While this checkout is at Billing, the five minutes pass and another page asks Billing again: Billing
+        // answers "open" (before the close) and that answer is slow to arrive. Then the owner closes payments.
+        domain.billing.createIntent = async (...a) => {
+            domain.billing.createIntent = createIntent;
+            fiveMinutes();
+            const answered = new Promise((ok) => {
+                domain.billing.rates = async () => { domain.billing.rates = rates; const r = await rates(); ok(); await held; return r; };
+            });
+            other = get(`/u/${alex.subject}`, viewer);
+            await answered;
+            billing.state.payments = { open: false, ...WORDS };
+            return await createIntent(...a);
+        };
+        // The older answer arrives once the refused form has asked again.
+        const { stale } = domain.vibes;
+        domain.vibes.stale = () => { stale(); setImmediate(release); };
+        try {
+            const r = await send(page, { pay_with: 'checkout', provider: 'stripe' });
+            assert.strictEqual(r.status, 409, (r.text.match(/class="notice error"[^<]*>[^<]*/) || [''])[0]);
+            assert.ok(closedForm(r.text) && r.text.includes(WORDS.title), 'Billing\'s words where the checkout was');
+            assert.ok(!/class="notice error"/.test(r.text), 'not an error box');
+            await other;
+            assert.ok(closedForm((await get(`/u/${alex.subject}`, viewer)).text), 'the older "open" did not reopen the checkout');
+        } finally {
+            Object.assign(domain.billing, { rates, createIntent });
+            domain.vibes.stale = stale;
+            release();
+        }
     });
 
     await check('Billing not answering, or an older Billing without the field: closed, in plain words', async () => {

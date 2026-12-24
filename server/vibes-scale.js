@@ -37,14 +37,20 @@ function createVibesScale({ billing = null, now = Date.now, log = console } = {}
     let payments = CLOSED;
     let at = -Infinity;
     let asking = null;
+    let askedAt = 0;   // the generation the ask in flight was sent for
     let generation = 0;
     async function fresh() {
         if (!billing || typeof billing.rates !== 'function' || now() - at < EVERY_MS) return scale;
-        if (!asking) {
+        // An ask sent before a stale() may carry an answer older than the refusal: a new ask, never that one joined.
+        if (!asking || askedAt !== generation) {
             const mine = generation;
+            askedAt = mine;
             asking = (async () => {
                 try {
                     const r = await billing.rates();
+                    // A stale() while this ask was out: the answer may predate the refusal, so it changes nothing;
+                    // the newer ask decides (or the next fresh() makes one, as stale() left `at` at -Infinity).
+                    if (mine !== generation) return scale;
                     payments = readPayments(r && r.payments);
                     if (r && (r.vibes_scale === 0 || r.vibes_scale === 2)) scale = r.vibes_scale;
                     // The price list a checkout is charged by (12-08: the form showed no dollar price before Send).
@@ -55,15 +61,16 @@ function createVibesScale({ billing = null, now = Date.now, log = console } = {}
                             min_bits: Number(r.min_purchase_bits) || 0,
                         };
                     }
-                    // A stale() while this ask was out: the answer may predate the refusal, so ask again next time.
-                    at = mine === generation ? now() : -Infinity;
+                    at = now();
                 } catch (err) {
                     // The scale stands; a checkout does not (an error is never read as "open").
-                    payments = CLOSED;
-                    at = mine === generation ? now() - EVERY_MS + RETRY_MS : -Infinity;
+                    if (mine === generation) {
+                        payments = CLOSED;
+                        at = now() - EVERY_MS + RETRY_MS;
+                    }
                     if (log && log.warn) log.warn(`[tips] the Vibes scale from Billing: ${err.message}`);
                 } finally {
-                    asking = null;
+                    if (askedAt === mine) asking = null;
                 }
                 return scale;
             })();
