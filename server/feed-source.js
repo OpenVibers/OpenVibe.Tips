@@ -233,8 +233,8 @@ function personOf(people, subject) {
 /**
  * Build Tips' feed handler and its list/serve:
  *   list({ limit })  → newest public goals by created_at (then id), at most 1..100 rows (read-only)
- *   serve({ limit }) → { items, withdrawn, restored } read, authority filter, tracking and reconciliation
- *                      in one transaction
+ *   serve({ limit }) → { items, withdrawn, restored }: the authority lookup first, then the re-read,
+ *                      authority filter, tracking and reconciliation in one short transaction
  *   handler          → GET /api/v1/feed/public (CORS *, Cache-Control no-store, ETag/304,
  *                      503 feed.unavailable, explicit withdrawals/restored)
  */
@@ -316,19 +316,27 @@ function createTipsFeed({ db, vibes = null, accounts = null, log = console, now 
         }
         const n = clampLimit(limit);
         await refreshScale();
+        // One batched authority call covers current rows and previously served goals still present in
+        // tip_goals. It runs before the transaction: an anonymous poll waiting on Network must never hold
+        // a database connection (on the embedded store, every other query) for the length of that call.
+        const looked = subjectsOf(await db.many(FEED_SQL), await db.many(TRACKED_SQL));
+        const people = await identitiesOf(looked);
         return await db.tx(async () => {
-            const initialRows = await db.many(FEED_SQL);
+            // Re-read the public rows/settings and the ledger after the lookup, before serving or
+            // reconciling anything: a page switched off or amounts hidden meanwhile is never served stale.
+            const rows = await db.many(FEED_SQL);
             const trackedRows = await db.many(TRACKED_SQL);
             const tracked = [];
             for (const row of Array.isArray(trackedRows) ? trackedRows : []) {
                 if (!row || typeof row !== 'object') continue;
                 const id = String(row.goal_id == null ? '' : row.goal_id);
                 if (!ID_RE.test(id)) continue;
-                tracked.push({ id, creator_subject: typeof row.creator_subject === 'string' ? row.creator_subject : '', withdrawn: row.withdrawn === true });
+                const subject = typeof row.creator_subject === 'string' ? row.creator_subject : '';
+                // Served by a concurrent poll for a creator this lookup did not cover: decided on the next
+                // poll, never withdrawn for want of an answer.
+                if (ids.isSubjectId('user', subject) && !looked.has(subject)) continue;
+                tracked.push({ id, creator_subject: subject, withdrawn: row.withdrawn === true });
             }
-            // One batched authority call covers current rows and previously served goals still present in
-            // tip_goals; then re-read the public rows/settings before serving or reconciling anything.
-            const { people, rows } = await currentRowsAfterIdentities(initialRows, trackedRows);
             const eligible = eligibleEntries(rows, people);
             const eligibleById = new Map();
             for (const entry of eligible) eligibleById.set(entry.item.id, entry);

@@ -156,6 +156,14 @@ function loadConfig(env = process.env) {
             hour: Math.max(1, int(env.TIPS_LIMITS_HOUR, 3000)),
         },
 
+        // Request analytics (openvibe-sdk analytics.forService, server/app.js): off without ANALYTICS_INGEST_URL and in a
+        // restore drill (TIPS_DRILL=1); with it, ANALYTICS_VISITOR_KEY (32 bytes, unpadded base64url) and the client
+        // secret with Network's network.analytics.ingest grant, or it stays off with one log line.
+        analytics: {
+            ingestUrl: String(env.ANALYTICS_INGEST_URL || '').trim(),
+            visitorKey: String(env.ANALYTICS_VISITOR_KEY || '').trim(),
+            drill: bool(env.TIPS_DRILL),
+        },
         jobs: {
             enabled: env.TIPS_JOBS !== 'off',
             intervalMs: int(env.TIPS_JOBS_INTERVAL_MS, 2000),
