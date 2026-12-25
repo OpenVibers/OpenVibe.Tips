@@ -27,6 +27,8 @@ const hrefs = (html) => [...html.matchAll(/<a href="([^"]+)">([^<]+)<\/a>/g)].ma
             assert.ok(own.includes(`The code is open under the ${pkg.license} licence.`), 'names the licence package.json carries');
             assert.ok(own.includes('On openvibe.tips we run it for you: the servers, sign-in, checkout through OpenVibe.Billing'), "Tips' own words for the hosted site, not a plan");
             assert.ok(!/\bplans?\b/i.test(own), 'Tips sells no plan, so no row or text in the block speaks of one');
+            assert.ok(own.includes('You may run it on your own machine.'), 'says what you may do with the code');
+            assert.ok(!/\bfree\b|\$0\b|no ads/i.test(own), 'no pricing claim ("free", "$0", "no ads"): the copy rule of test/pages.test.js');
             assert.deepStrictEqual([...own.matchAll(/<b>.*?<span>([^<]+)<\/span><\/b>/g)].map((x) => x[1]), ['Run it yourself', 'What the site does', 'Your data']);
             assert.deepStrictEqual(hrefs(own), [
                 ['Source code', 'https://github.com/OpenVibers/OpenVibe.Tips'],
@@ -43,6 +45,7 @@ const hrefs = (html) => [...html.matchAll(/<a href="([^"]+)">([^<]+)<\/a>/g)].ma
             assert.ok(r.text.includes('https://github.com/OpenVibers/OpenVibe.Tips/blob/main/README.md#run-it'));
             assert.ok(r.text.includes('https://openvibe.network/my#accounts'));
             assert.ok(r.text.includes('What the site does') && !/What a plan pays for/i.test(r.text), 'the twin has no plan row either');
+            assert.ok(r.text.includes('You may run it on your own machine.') && !/for free/i.test(r.text), 'the twin makes no pricing claim either');
         });
 
         await check('every claim points at something true in this repository', async () => {

@@ -113,8 +113,10 @@ function ownCode(pkg) {
     };
 }
 const OWN = ownCode(require('../../package.json'));
-// Shared names the hosted row "What a plan pays for"; Tips sells no plan, so its row says what the site does.
-const ownRow = (html) => html.replace('<span>What a plan pays for</span>', '<span>What the site does</span>');
+// Shared names the hosted row "What a plan pays for"; Tips sells no plan, so its row says what the site does. Shared's
+// "Run it yourself" ends "for free", a pricing claim Tips' copy rule keeps off every page, so it says only what you may do.
+const ownRow = (html) => html.replace('<span>What a plan pays for</span>', '<span>What the site does</span>')
+    .replace('Run it on your own machine for free.', 'You may run it on your own machine.');
 
 /** Questions people ask, answered from how Tips works (also the home's FAQPage JSON-LD). */
 /** The FAQ with the rate in Billing's scale (Vibes v2, 12-11: "100 Vibes" in whole Vibes, "1.00 Vibes" at par). */
