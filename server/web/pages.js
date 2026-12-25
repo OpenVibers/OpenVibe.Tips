@@ -101,7 +101,8 @@ function ownCode(pkg) {
     const licence = typeof pkg.license === 'string' ? pkg.license.trim() : '';
     const repo = String((pkg.repository && pkg.repository.url) || pkg.repository || '').trim()
         .replace(/^github:/, '').replace(/^(?:git\+)?https:\/\/github\.com\//, '').replace(/\.git$/, '');
-    if (!licence || !/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo)) return true;
+    // npm's two ways to say "no open licence" (UNLICENSED, SEE LICENSE IN <file>) are not a licence to name.
+    if (!licence || /^(?:UNLICENSED|SEE LICEN[CS]E IN\b)/i.test(licence) || !/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo)) return true;
     const source = `https://github.com/${repo}`;
     return {
         licence,
@@ -112,6 +113,8 @@ function ownCode(pkg) {
     };
 }
 const OWN = ownCode(require('../../package.json'));
+// Shared names the hosted row "What a plan pays for"; Tips sells no plan, so its row says what the site does.
+const ownRow = (html) => html.replace('<span>What a plan pays for</span>', '<span>What the site does</span>');
 
 /** Questions people ask, answered from how Tips works (also the home's FAQPage JSON-LD). */
 /** The FAQ with the rate in Billing's scale (Vibes v2, 12-11: "100 Vibes" in whole Vibes, "1.00 Vibes" at par). */
@@ -213,7 +216,7 @@ function home({ creators, live = [], signedIn = false }) {
             { title: 'Pay with Vibes', text: 'From your Vibes balance, or through checkout. Payments are handled by OpenVibe.Billing; your receipt shows when the payment settled and when your message was delivered.' },
         ],
     }) },
-        { id: 'costs', label: 'What it costs', html: showcase.pricing({
+        { id: 'costs', label: 'What it costs', html: ownRow(showcase.pricing({
         title: 'What it costs to send',
         lede: 'The least you can send of each. Every creator sets their own minimums; these are what a new page starts with.',
         tiers: [
@@ -225,7 +228,7 @@ function home({ creators, live = [], signedIn = false }) {
         ],
         note: "The creator's page shows their own minimums before you pay.",
         own: OWN,
-    }) },
+    })) },
     ] }) + foldBlock({
         id: 'faq',
         head: '<h2 id="faq-h">Questions and answers</h2>',

@@ -26,7 +26,8 @@ const hrefs = (html) => [...html.matchAll(/<a href="([^"]+)">([^<]+)<\/a>/g)].ma
             assert.match(own, /<h3 id="[^"]+-own">Open code, your data<\/h3>/);
             assert.ok(own.includes(`The code is open under the ${pkg.license} licence.`), 'names the licence package.json carries');
             assert.ok(own.includes('On openvibe.tips we run it for you: the servers, sign-in, checkout through OpenVibe.Billing'), "Tips' own words for the hosted site, not a plan");
-            assert.ok(!/A plan pays for/.test(own), 'Tips sells no plan, so it never says one pays for hosting');
+            assert.ok(!/\bplans?\b/i.test(own), 'Tips sells no plan, so no row or text in the block speaks of one');
+            assert.deepStrictEqual([...own.matchAll(/<b>.*?<span>([^<]+)<\/span><\/b>/g)].map((x) => x[1]), ['Run it yourself', 'What the site does', 'Your data']);
             assert.deepStrictEqual(hrefs(own), [
                 ['Source code', 'https://github.com/OpenVibers/OpenVibe.Tips'],
                 ['Licence', 'https://github.com/OpenVibers/OpenVibe.Tips/blob/main/LICENSE'],
@@ -41,6 +42,7 @@ const hrefs = (html) => [...html.matchAll(/<a href="([^"]+)">([^<]+)<\/a>/g)].ma
             assert.ok(r.text.includes(`The code is open under the ${pkg.license} licence.`), r.text.slice(0, 400));
             assert.ok(r.text.includes('https://github.com/OpenVibers/OpenVibe.Tips/blob/main/README.md#run-it'));
             assert.ok(r.text.includes('https://openvibe.network/my#accounts'));
+            assert.ok(r.text.includes('What the site does') && !/What a plan pays for/i.test(r.text), 'the twin has no plan row either');
         });
 
         await check('every claim points at something true in this repository', async () => {
@@ -56,6 +58,10 @@ const hrefs = (html) => [...html.matchAll(/<a href="([^"]+)">([^<]+)<\/a>/g)].ma
             assert.strictEqual(pages.ownCode({ license: 'AGPL-3.0-only' }), true);
             assert.strictEqual(pages.ownCode({ license: 'AGPL-3.0-only', repository: 'https://gitlab.com/a/b' }), true);
             assert.strictEqual(pages.ownCode({ license: { type: 'MIT' }, repository: 'github:a/b' }), true);
+            // npm's words for "no open licence" are not a licence: the page never says "open under the UNLICENSED licence".
+            assert.strictEqual(pages.ownCode({ license: 'UNLICENSED', repository: 'github:a/b' }), true);
+            assert.strictEqual(pages.ownCode({ license: 'SEE LICENSE IN LICENSE.txt', repository: 'github:a/b' }), true);
+            assert.strictEqual(pages.ownCode({ license: '(MIT OR Apache-2.0)', repository: 'github:a/b' }).licence, '(MIT OR Apache-2.0)');
             assert.strictEqual(pages.ownCode({ license: 'MIT', repository: { type: 'git', url: 'git+https://github.com/a/b.git' } }).source, 'https://github.com/a/b');
             const html = require('openvibe-shared/showcase').pricing({ title: 'X', tiers: [{ name: 'A', price: 1 }], own: pages.ownCode({}) });
             assert.ok(html.includes('Download or delete') && !html.includes('Run it yourself'), 'only the data row is left');
