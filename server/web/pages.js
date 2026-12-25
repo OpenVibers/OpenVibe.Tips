@@ -91,6 +91,28 @@ const NEW_PAGE_MINIMUMS = Object.freeze({ tip: 1, paid_message: 100, tts: 100, m
 // A Vibes amount in units, read at Billing's scale (12-11: the home page's minimums read "100 Vibes" for 1.00 Vibes).
 const vibes = (units) => { const t = V.text(units); return `${t} ${t === '1' ? 'Vibe' : 'Vibes'}`; };
 
+/**
+ * Plan 336: under "What it costs to send", what everyone keeps whatever they send (Shared's pricing `own`). The licence
+ * and the repository are read from package.json, so the page names only the licence the code carries and the source it
+ * comes from. Without either it says nothing about open code and keeps only the download-or-delete row. The data link
+ * is Shared's default: Network's account page, which exports and deletes Tips' part too (ADR-033, server/domain/account-data.js).
+ */
+function ownCode(pkg) {
+    const licence = typeof pkg.license === 'string' ? pkg.license.trim() : '';
+    const repo = String((pkg.repository && pkg.repository.url) || pkg.repository || '').trim()
+        .replace(/^github:/, '').replace(/^(?:git\+)?https:\/\/github\.com\//, '').replace(/\.git$/, '');
+    if (!licence || !/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo)) return true;
+    const source = `https://github.com/${repo}`;
+    return {
+        licence,
+        source,
+        licenceHref: `${source}/blob/main/LICENSE`,
+        selfHost: `${source}/blob/main/README.md#run-it`,
+        hosted: 'On openvibe.tips we run it for you: the servers, sign-in, checkout through OpenVibe.Billing, and the alerts and chat lines on stream.',
+    };
+}
+const OWN = ownCode(require('../../package.json'));
+
 /** Questions people ask, answered from how Tips works (also the home's FAQPage JSON-LD). */
 /** The FAQ with the rate in Billing's scale (Vibes v2, 12-11: "100 Vibes" in whole Vibes, "1.00 Vibes" at par). */
 const homeFaq = () => HOME_FAQ.map((x) => ({ q: x.q, a: x.a.replace('{PAR}', `${V.text(100)} Vibes`) }));
@@ -202,6 +224,7 @@ function home({ creators, live = [], signedIn = false }) {
             { name: 'Sound', price: vibes(m.sound), items: ['Played on stream by their overlay', 'Only where the creator turned it on'] },
         ],
         note: "The creator's page shows their own minimums before you pay.",
+        own: OWN,
     }) },
     ] }) + foldBlock({
         id: 'faq',
@@ -656,4 +679,4 @@ function errorPage({ status, title, message }) {
 module.exports = {
     useVibes,
     paymentsClosed,
-    HOME_PANE_IDS, NEW_PAGE_MINIMUMS, HOME_FAQ, homeFaq, SUPPORT_SERVICES, home, creatorPage, goalsPage, supportersPage, receiptsPage, erasePage, receiptPage, dashboard, moderatePage, startPage, invitePage, inviteCreated, tokenCreated, errorPage, tipForm };
+    HOME_PANE_IDS, NEW_PAGE_MINIMUMS, ownCode, HOME_FAQ, homeFaq, SUPPORT_SERVICES, home, creatorPage, goalsPage, supportersPage, receiptsPage, erasePage, receiptPage, dashboard, moderatePage, startPage, invitePage, inviteCreated, tokenCreated, errorPage, tipForm };
