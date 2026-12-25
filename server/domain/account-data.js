@@ -23,10 +23,13 @@ const TABLES = [
     { table: 'creator_tip_profiles', subject: 'creator_subject', file: 'creator-profile.json', order: 'updated_at' },
     { table: 'overlay_deliveries', subject: 'creator_subject', file: null },
     { table: 'overlay_tokens', subject: 'creator_subject', file: 'overlay-tokens.json', columns: ['id', 'scopes', 'config_id', 'label', 'created_at', 'last_used_at', 'revoked_at'] },
+    // created_by is the creator themselves (a service's id when a service made it): their rows go when they go.
+    { table: 'overlay_tokens', subject: 'created_by', file: null },
     { table: 'overlay_configs', subject: 'creator_subject', file: 'overlay-configs.json', columns: ['id', 'kind', 'name', 'settings', 'goal_id', 'created_at', 'updated_at'] },
     { table: 'tip_moderators', subject: 'creator_subject', file: 'moderators.json', columns: ['moderator_subject', 'name', 'created_at', 'removed_at'] },
     { table: 'tip_moderators', subject: 'moderator_subject', file: 'moderating.json', columns: ['creator_subject', 'created_at', 'removed_at'], kind: 'tip_moderators' },
     { table: 'tip_moderator_invites', subject: 'creator_subject', file: null },
+    { table: 'tip_moderator_invites', subject: 'created_by', file: null },
     { table: 'tip_moderator_invites', subject: 'used_by', file: null, erase: { anonymize: {} } },
     { table: 'tip_goals', subject: 'creator_subject', file: 'goals.json', columns: ['id', 'title', 'description', 'target_amount', 'currency', 'status', 'reached_at', 'closed_at', 'created_at'], erase: { keep: 'goal contributions (money records) reference them' } },
     // tip_feed_publications has no person column: it keeps only the goal id and withdrawn flag, never the
