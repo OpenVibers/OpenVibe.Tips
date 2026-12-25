@@ -168,6 +168,21 @@ function createInteractions(ctx) {
     }
 
     /**
+     * What `idempotencyKey` already made for this supporter and creator, or null. The same key from another account or
+     * for another creator is refused. A replay never pays again, so it is answered even where a new request would not
+     * be (payments closed: the supporter gets the receipt the first send made).
+     */
+    async function replayOf(profile, { supporter, idempotencyKey }, q = db) {
+        if (!idempotencyKey) return null;
+        const prev = await q.maybe(sql`SELECT * FROM tip_interactions WHERE idempotency_key = ${idempotencyKey}`);
+        if (!prev) return null;
+        if (prev.creator_subject !== profile.creator_subject || prev.supporter_subject !== supporter) {
+            fail(409, 'tips.recipient_changed', 'This request was already used for another account.');
+        }
+        return prev;
+    }
+
+    /**
      * A supporter's request (checkout or credit). Idempotent by `idempotencyKey` (the caller's key,
      * scoped to the caller): a repeat returns the interaction it created the first time. Serializable:
      * the unpaid-checkout count and the new row are one decision.
@@ -187,15 +202,8 @@ function createInteractions(ctx) {
         if (ctx.accounts) supporterName = privacy.anonymous ? null : (await ctx.accounts.requireAccount(from)).display_name;
         if (!privacy.anonymous) checkName(profile, displayName(supporterName));
         return ctx.tx(async (t) => {
-            if (idempotencyKey) {
-                const prev = await t.maybe(sql`SELECT * FROM tip_interactions WHERE idempotency_key = ${idempotencyKey}`);
-                if (prev) {
-                    if (prev.creator_subject !== profile.creator_subject || prev.supporter_subject !== from) {
-                        fail(409, 'tips.recipient_changed', 'This request was already used for another account.');
-                    }
-                    return { interaction: prev, replay: true };
-                }
-            }
+            const prev = await replayOf(profile, { supporter: from, idempotencyKey }, t);
+            if (prev) return { interaction: prev, replay: true };
             if (funding === 'checkout') {
                 // Each unpaid checkout is a Billing intent and a row here: bounded per supporter.
                 const since = iso(ctx.now() - 24 * 3600 * 1000);
@@ -255,7 +263,10 @@ function createInteractions(ctx) {
         } catch (e) {
             if (e instanceof BillingCallError && !e.retryable) {
                 await ctx.tx(async (t) => await failPayment(t, await lock(t, i.id), e.code || 'billing.refused', e.message), MONEY);
-                fail(e.status === 409 ? 409 : 422, e.code || 'billing.refused', (e.body && e.body.detail) || 'Billing refused the checkout');
+                // Payments closed: Billing's own words travel on (details.payments), so a page or a relay shows them as they are.
+                const words = e.code === 'billing.payments_closed' && e.body && e.body.details && e.body.details.payments;
+                if (words && ctx.vibes && typeof ctx.vibes.stale === 'function') ctx.vibes.stale(words);
+                fail(e.status === 409 ? 409 : 422, e.code || 'billing.refused', (e.body && e.body.detail) || 'Billing refused the checkout', words ? { payments: words } : undefined);
             }
             fail(502, 'tips.billing_unavailable', 'checkout is unavailable right now; nothing was charged — try again shortly');
         }
@@ -773,7 +784,7 @@ function createInteractions(ctx) {
     }
 
     return {
-        get, lock, byBillingTxn, validate, request, transfer, startCheckout, processDueTransfers, settleByTransaction, settle, failPayment,
+        get, lock, byBillingTxn, validate, replayOf, request, transfer, startCheckout, processDueTransfers, settleByTransaction, settle, failPayment,
         onBillingSettled, onBillingReversed, onBillingExternal, cancelQueued, recomputeDelivery, recordExternal, simulate, summary, present, presentMany, list, totals, insert, KINDS,
         leaderboard, recentPublic, exportFor, erase, release,
     };

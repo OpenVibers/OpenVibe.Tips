@@ -45,6 +45,10 @@ small, .fine, .meta { color: var(--tips-muted); }
 .fine { font-size: .9rem; }
 .notice { background: rgba(59, 130, 246, .12); border: 1px solid rgba(59, 130, 246, .4); border-radius: 8px; padding: 10px 14px; }
 .notice.error { background: rgba(248, 113, 113, .12); border-color: rgba(248, 113, 113, .5); }
+/* Payments closed (Billing's words in place of a checkout, 12-23): theme colours only, words that wrap at 390 px. */
+.pay-closed { border: 1px solid var(--tips-accent); border-radius: 8px; padding: 10px 14px; margin: 10px 0; background: var(--tips-bg); overflow-wrap: anywhere; }
+.pay-closed p { margin: 0; }
+.pay-closed .pay-closed-title { font-weight: 600; margin-bottom: 4px; }
 .creator-head { display: flex; gap: 18px; align-items: center; }
 .creator-head .avatar { border-radius: 50%; object-fit: cover; }
 .headline { color: var(--tips-muted); margin: 0; }

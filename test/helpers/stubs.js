@@ -236,7 +236,11 @@ async function startBilling(network) {
         const raw = await readBody(req);
         if (req.url === '/api/health') return send(res, state.down ? 503 : 200, state.down ? { code: 'billing.unavailable' } : { ok: true, service: 'billing' });
         // Public rates: the Vibes scale (one currency, D13: 2 at par); a test sets state.vibesScale.
-        if (req.method === 'GET' && req.url === '/api/v1/rates') return send(res, state.down ? 503 : 200, { currency: 'vibes-bits', bits_per_usd: 100, vibes_scale: state.vibesScale || 0 });
+        // `payments` as Billing says it (ops/payments-open.js): open unless a test sets state.payments; null leaves it out.
+        if (req.method === 'GET' && req.url === '/api/v1/rates') {
+            const payments = state.payments === undefined ? { open: true } : state.payments;
+            return send(res, state.down || state.ratesDown ? 503 : 200, { currency: 'vibes-bits', bits_per_usd: 100, vibes_scale: state.vibesScale || 0, ...(payments ? { payments } : {}) });
+        }
         // The person's wallet, as them (Billing's /api/v1/me/wallet; Network has none, 12-11 UI note #535): the tip form shows
         // their Vibes (UI note #516).
         if (req.method === 'GET' && req.url === '/api/v1/me/wallet') {
@@ -259,6 +263,8 @@ async function startBilling(network) {
         if (req.method === 'POST' && req.url === '/api/v1/intents') {
             if (body.kind !== 'purchase') return send(res, 422, { code: 'billing.invalid_input' });
             if (body.bits < 100) return send(res, 422, { code: 'billing.amount_too_small', detail: 'the minimum purchase is 100 bits' });
+            // Closed, Billing refuses before any provider is asked, with its words (details.payments); nothing is stored.
+            if (state.payments && state.payments.open !== true) return send(res, 409, { code: 'billing.payments_closed', detail: 'Nothing was charged.', details: { payments: state.payments } });
             const id = `pi_${ids.ulid()}`;
             const intent = { id, provider: body.provider, kind: 'purchase', subject: body.subject, bits: body.bits, amount_cents: Math.round(body.bits * 1.5), status: 'created', success_url: body.success_url };
             if (body.provider === 'powerchat') intent.checkout_ref = `pcorder:${id}`;

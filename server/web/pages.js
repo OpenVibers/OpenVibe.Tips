@@ -26,6 +26,21 @@ function checkoutQuote(v, units) {
     return esc(`Checkout: ${usd(q.total_cents)}${q.fee_cents ? ` (${usd(q.cents)} + ${usd(q.fee_cents)} card fee)` : ''}`);
 }
 function useVibes(v) { if (v) V = v; }
+/**
+ * Payments are closed for now (the owner, 12-23): Billing says so in GET /api/v1/rates (`payments`), read by
+ * server/vibes-scale.js. Null only while Billing's last answer says open; otherwise the words to show in place of a
+ * checkout: Billing's own two sentences, or plain words of ours when Billing did not answer or sent none.
+ */
+function paymentsClosed() {
+    const p = V && V.payments;
+    if (p && p.open === true) return null;
+    if (p && p.title && p.message) return { title: p.title, message: p.message };
+    return { title: 'Checkout is not available right now', message: 'You can still send from your Vibes balance.' };
+}
+/** The closed notice, where the checkout would be. Words only: nothing to press, nothing to fill in. */
+function paymentsNote(closed) {
+    return `<div class="pay-closed" role="note" data-payments="closed"><p class="pay-closed-title">${esc(closed.title)}</p><p>${esc(closed.message)}</p></div>`;
+}
 const when = (s) => (s ? esc(String(s).replace('T', ' ').slice(0, 16)) + ' UTC' : '');
 // The house date (the format every OpenVibe page shows a date in): a day, never a timestamp.
 const fmtDate = (s) => {
@@ -209,6 +224,7 @@ function tipForm({ profile, goals, viewer, csrf, idem, values = {}, providers, e
     if (soundsOn) kinds.push(['sound', 'A sound (played on stream)', Math.max(profile.min_amount, Number(profile.sound_min))]);
     const kind = values.kind || 'tip';
     const active = goals.filter((g) => g.status === 'active');
+    const closed = paymentsClosed();
     if (!profile.accepting) return `<section class="card"><p>${esc(profile.display_name)} is not accepting tips right now.</p></section>`;
     return `<form class="card tip-form" method="post" action="/u/${esc(profile.creator_subject)}/tip">
   <h2>Send ${esc(profile.display_name)} something</h2>
@@ -227,8 +243,9 @@ function tipForm({ profile, goals, viewer, csrf, idem, values = {}, providers, e
   </fieldset>` : ''}
   ${active.length ? `<label>Count toward <select name="goal_id">${active.length > 1 ? '<option value="">No goal</option>' : ''}${active.map((g) => `<option value="${esc(g.id)}"${values.goal_id === g.id ? ' selected' : ''}>${esc(g.title)}</option>`).join('')}</select></label>` : ''}
   <fieldset class="pay"><legend>Pay with</legend>
-    <label><input type="radio" name="pay_with" value="credit"${values.pay_with !== 'checkout' ? ' checked' : ''}> My Vibes balance${vibesHave && Number.isFinite(Number(vibesHave.amount)) ? ` <small class="pay-have">(you have ${esc(V.text(Number(vibesHave.amount)))} Vibes)</small>` : ''}</label>
-    ${providers.length ? `<label><input type="radio" name="pay_with" value="checkout"${values.pay_with === 'checkout' ? ' checked' : ''}> Checkout (${providers.map(esc).join(', ')}) <small>buys exactly these Vibes and gives them</small></label>
+    <label><input type="radio" name="pay_with" value="credit"${values.pay_with !== 'checkout' || closed ? ' checked' : ''}> My Vibes balance${vibesHave && Number.isFinite(Number(vibesHave.amount)) ? ` <small class="pay-have">(you have ${esc(V.text(Number(vibesHave.amount)))} Vibes)</small>` : ''}</label>
+    ${providers.length && closed ? paymentsNote(closed) : ''}
+    ${providers.length && !closed ? `<label><input type="radio" name="pay_with" value="checkout"${values.pay_with === 'checkout' ? ' checked' : ''}> Checkout (${providers.map(esc).join(', ')}) <small>buys exactly these Vibes and gives them</small></label>
     <p class="pay-quote" data-pay-quote data-prices="${esc(JSON.stringify(V.prices || null))}" data-scale="${V.scale === 2 ? 2 : 0}" aria-live="polite">${checkoutQuote(V, values.amount)}</p>` : ''}
   </fieldset>
   <p class="fine">Your OpenVibe username will appear unless you send anonymously.</p>
@@ -391,6 +408,8 @@ function erasePage({ csrf, idem, pending, count }) {
 
 function receiptPage({ i, profile, as, cancelled }) {
     const checkoutOpen = i.payment.state === 'pending' && i.checkout && i.checkout.url && as === 'supporter';
+    // Closed, Billing has withdrawn the checkout (its payments-drain): the notice, never a link to a dead page.
+    const closed = checkoutOpen ? paymentsClosed() : null;
     return `<h1>Receipt</h1>
 ${cancelled && i.payment.state === 'pending' ? '<p class="notice">Checkout was cancelled. Nothing was charged; you can start again from the creator\'s page.</p>' : ''}
 <dl class="receipt">
@@ -408,7 +427,8 @@ ${cancelled && i.payment.state === 'pending' ? '<p class="notice">Checkout was c
   ${i.payment.billing_txn_id ? `<dt>Billing reference</dt><dd><code>${esc(i.payment.billing_txn_id)}</code></dd>` : ''}
   <dt>Receipt id</dt><dd><code>${esc(i.id)}</code></dd>
 </dl>
-${checkoutOpen ? `<p><a class="btn" href="${esc(i.checkout.url)}" rel="noopener">Continue to checkout</a></p>` : ''}
+${checkoutOpen && closed ? paymentsNote(closed) : ''}
+${checkoutOpen && !closed ? `<p><a class="btn" href="${esc(i.checkout.url)}" rel="noopener">Continue to checkout</a></p>` : ''}
 ${i.payment.state === 'pending' && i.funding === 'checkout' && !i.checkout?.url ? '<p class="notice">This checkout has no payment link yet. Nothing is charged until the payment completes.</p>' : ''}
 <p class="fine">The payment state comes from OpenVibe.Billing. Delivery is tracked separately: a delivery problem never undoes a payment.</p>`;
 }
@@ -635,4 +655,5 @@ function errorPage({ status, title, message }) {
 
 module.exports = {
     useVibes,
+    paymentsClosed,
     HOME_PANE_IDS, NEW_PAGE_MINIMUMS, HOME_FAQ, homeFaq, SUPPORT_SERVICES, home, creatorPage, goalsPage, supportersPage, receiptsPage, erasePage, receiptPage, dashboard, moderatePage, startPage, invitePage, inviteCreated, tokenCreated, errorPage, tipForm };
