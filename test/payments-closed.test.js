@@ -107,7 +107,7 @@ const WORDS = { title: 'Test title from Billing', message: 'Test message from Bi
     const count = async () => Number(await t.db.value('SELECT count(*) FROM tip_interactions'));
     const intentCalls = () => billing.calls.filter((c) => c.url === '/api/v1/intents').length;
     const fiveMinutes = () => { t.clock.offset += 301_000; };
-    const closedForm = (html) => /class="pay-closed"/.test(html) && !/name="pay_with" value="checkout"/.test(html) && !/data-pay-quote/.test(html);
+    const closedForm = (html) => /class="pay-closed"/.test(html) && !/class="card tip-form"/.test(html) && !/data-pay-quote/.test(html);
     const send = (page, over) => post(`/u/${alex.subject}/tip`, viewer, { creator_subject: alex.subject, csrf: field(page.text, 'csrf'), idem: field(page.text, 'idem'), kind: 'tip', amount: '200', ...over });
 
     let pending = null;
@@ -122,15 +122,14 @@ const WORDS = { title: 'Test title from Billing', message: 'Test message from Bi
         assert.match((await get(`/receipts/${pending}`, viewer)).text, /Continue to checkout/);
     });
 
-    await check('closed: Billing\'s words where the checkout was; the balance still pays; a form opened before the close makes nothing', async () => {
+    await check('closed: Billing\'s words replace the form; a form opened before the close makes nothing', async () => {
         const opened = await get(`/u/${alex.subject}`, viewer);   // opened while open
         billing.state.payments = { open: false, ...WORDS };
         fiveMinutes();
         const page = await get(`/u/${alex.subject}`, viewer);
-        assert.ok(closedForm(page.text), 'no checkout to pick, no price line');
+        assert.ok(closedForm(page.text), 'no tip form or price line');
         assert.ok(page.text.includes(WORDS.title) && page.text.includes(WORDS.message), 'Billing\'s own words');
-        assert.match(page.text, /name="pay_with" value="credit" checked/);
-        assert.match(page.text, /<button type="submit" class="btn">Send<\/button>/, 'Send stays: the balance pays');
+        assert.ok(!/name="pay_with"|>Send<\/button>/.test(page.text), 'no payment choice or Send button');
         assert.ok(!/class="notice error"/.test(page.text));
 
         const [n, asked] = [await count(), intentCalls()];
@@ -138,30 +137,25 @@ const WORDS = { title: 'Test title from Billing', message: 'Test message from Bi
         assert.strictEqual(late.status, 409);
         assert.ok(closedForm(late.text) && late.text.includes(WORDS.message), 'the form again with the words');
         assert.ok(!/class="notice error"/.test(late.text), 'not an error');
-        assert.match(late.text, />kept<\/textarea>/, 'what was typed is kept');
+        assert.ok(!/tip-form|<textarea/.test(late.text), 'a refused form does not invite another tip');
         assert.deepStrictEqual([await count(), intentCalls()], [n, asked], 'no interaction, no intent at Billing');
 
         // The same form sent again (a retry, a second press, Back and Send) is not a new checkout: its receipt, as when
-        // open, never a fresh form with the balance picked that would pay a second time.
+        // open, never a fresh form that could pay a second time.
         const again = await send(sentForm, { pay_with: 'checkout', provider: 'stripe' });
         assert.deepStrictEqual([again.status, again.headers.get('location')], [303, `/receipts/${pending}`], again.text.slice(0, 300));
         assert.deepStrictEqual([await count(), intentCalls()], [n, asked], 'nothing new made or asked');
-
-        const credit = await send(page, { pay_with: 'credit', amount: '150' });
-        assert.strictEqual(credit.status, 303, credit.text.slice(0, 300));
-        assert.match(credit.headers.get('location'), /^\/receipts\//, 'spending Vibes works');
-
-        const low = await send(page, { pay_with: 'credit', amount: '99999', idem: 'form-closed-low-0001' });
-        assert.strictEqual(low.status, 409);
-        assert.match(low.text, /balance is too low for this\./);
-        assert.ok(!/Pay by checkout instead|top up/.test(low.text), 'no checkout or top-up to point at while closed');
 
         const receipt = await get(`/receipts/${pending}`, viewer);
         assert.ok(!/Continue to checkout/.test(receipt.text) && receipt.text.includes(WORDS.title), 'the receipt: words, not a dead link');
     });
 
     await check('a tip form without a valid key pays nothing: twice the same press could not be told from two tips', async () => {
+        billing.state.payments = { open: true };
+        fiveMinutes();
         const page = await get(`/u/${alex.subject}`, viewer);
+        billing.state.payments = { open: false, ...WORDS };
+        fiveMinutes();
         const [n, moved] = [await count(), billing.transfers().length];
         for (const idem of [undefined, '', 'nope', 'form-short', `form-${'x'.repeat(41)}`, 'form-bad key!!']) {
             const form = { creator_subject: alex.subject, csrf: field(page.text, 'csrf'), kind: 'tip', amount: '10', pay_with: 'credit' };
@@ -169,8 +163,7 @@ const WORDS = { title: 'Test title from Billing', message: 'Test message from Bi
             for (let k = 0; k < 2; k++) {
                 const r = await post(`/u/${alex.subject}/tip`, viewer, form);
                 assert.strictEqual(r.status, 400, `${idem}: ${r.text.slice(0, 200)}`);
-                assert.match(r.text, /That form expired\. Please send it again\./);
-                assert.match(r.text, /name="idem" value="form-/, 'a fresh form to send from');
+                assert.ok(closedForm(r.text) && r.text.includes(WORDS.title), 'the rejected request shows the closed notice without a new tip form');
             }
         }
         assert.deepStrictEqual([await count(), billing.transfers().length], [n, moved], 'no interaction, no transfer');

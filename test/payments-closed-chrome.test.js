@@ -1,7 +1,6 @@
 'use strict';
-// Payments closed (12-23), in a real browser at 390 and 1280 px, dark and light: the tip form shows Billing's words
-// where the checkout was, readable and inside the page (no sideways scroll), and Send stays a finger's size; open, the
-// checkout is back; Billing not answering, closed in plain words.
+// Payments closed, in a real browser at 390 and 1280 px, dark and light: the creator page shows Billing's words
+// without a tip form, readable and inside the page (no sideways scroll); open, the checkout and Send come back.
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -61,7 +60,8 @@ const MEASURE = `(() => {
                 fs.writeFileSync(path.join(SHOTS, `${state}-${width}-${m.mode}.png`), Buffer.from(shot.data, 'base64'));
             }
             assert.ok(m.wide <= 0, `${where}: scrolls sideways by ${m.wide}px`);
-            if (width < 700) assert.ok(m.send && m.send.h >= 44, `${where}: Send is ${m.send && m.send.h}px tall`);
+            if (state === 'open' && width < 700) assert.ok(m.send && m.send.h >= 44, `${where}: Send is ${m.send && m.send.h}px tall`);
+            if (state !== 'open') assert.strictEqual(m.send, null, `${where}: no Send button while payments are closed`);
             seen.push(`${where}${m.ratio ? ` ${m.ratio.toFixed(1)}:1` : ''}`);
             return { m, where };
         } finally { await p.close(); }
@@ -73,7 +73,7 @@ const MEASURE = `(() => {
                 turn({ open: false, ...WORDS });
                 const closed = await look('closed', width, theme);
                 assert.strictEqual(closed.m.text, `${WORDS.title} ${WORDS.message}`, `${closed.where}: Billing's words`);
-                assert.ok(!closed.m.checkout && closed.m.creditChecked, `${closed.where}: no checkout to pick; the balance is picked`);
+                assert.ok(!closed.m.checkout && !closed.m.creditChecked, `${closed.where}: no payment choice`);
                 assert.ok(closed.m.ratio >= 4.5, `${closed.where}: contrast ${closed.m.ratio}`);
                 assert.ok(closed.m.box.left >= 0 && closed.m.box.right <= width, `${closed.where}: inside the page`);
 

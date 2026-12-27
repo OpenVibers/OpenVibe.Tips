@@ -112,13 +112,15 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
             return { creator_subject: p.creator_subject, handle: p.handle, display_name: p.display_name, avatar_url: p.avatar_url, headline: p.headline, goal: goal ? { title: goal.title, percent: goal.percent } : null };
         }));
         // What the site is, for search engines (WebSite + WebPage, as the other OpenVibe homes say it), and the questions.
+        const closed = pages.paymentsClosed();
+        const description = closed ? 'Creator pages on OpenVibe.Tips. Payments are off while this part of OpenVibe is being built.' : HOME_DESCRIPTION;
         const jsonLd = [
-            seo.jsonLd.website({ name: 'OpenVibe.Tips', url: config.baseUrl, description: HOME_DESCRIPTION }),
-            seo.jsonLd.webPage({ name: 'OpenVibe.Tips', url: `${config.baseUrl}/`, description: HOME_DESCRIPTION, siteUrl: config.baseUrl }),
-            { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: pages.homeFaq().map((x) => ({ '@type': 'Question', name: x.q, acceptedAnswer: { '@type': 'Answer', text: x.a } })) },
+            seo.jsonLd.website({ name: 'OpenVibe.Tips', url: config.baseUrl, description }),
+            seo.jsonLd.webPage({ name: 'OpenVibe.Tips', url: `${config.baseUrl}/`, description, siteUrl: config.baseUrl }),
+            ...(!closed ? [{ '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: pages.homeFaq().map((x) => ({ '@type': 'Question', name: x.q, acceptedAnswer: { '@type': 'Answer', text: x.a } })) }] : []),
         ];
         // Who is live comes from Live once a minute, so the page may be cached as long.
-        html(res, pageFor(req, { active: 'home', canonicalPath: '/', title: 'Tips, paid messages and stream alerts', description: HOME_DESCRIPTION, styles: [require('openvibe-shared/showcase').STYLESHEET], wide: true, body: pages.home({ creators, live, signedIn: Boolean(req.viewer) }), feeds: { rss: `${config.baseUrl}/feed.xml`, atom: `${config.baseUrl}/atom.xml`, json: `${config.baseUrl}/feed.json`, title: 'OpenVibe.Tips creators' },
+        html(res, pageFor(req, { active: 'home', canonicalPath: '/', title: closed ? 'Creator pages on OpenVibe.Tips' : 'Tips, paid messages and stream alerts', description, styles: [require('openvibe-shared/showcase').STYLESHEET], wide: true, body: pages.home({ creators, live, signedIn: Boolean(req.viewer) }), feeds: { rss: `${config.baseUrl}/feed.xml`, atom: `${config.baseUrl}/atom.xml`, json: `${config.baseUrl}/feed.json`, title: 'OpenVibe.Tips creators' },
             // The rule that shows the picked part of the home's pick block: one per part, written for this page.
             jsonLd }));
     });
@@ -627,8 +629,8 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
         const csrf = req.viewer ? csrfFor(req.viewer.subject) : '';
         const jsonLd = p.page_enabled ? [{ '@context': 'https://schema.org', '@type': 'ProfilePage', name: p.display_name, url: `${config.baseUrl}/u/${p.creator_subject}`, mainEntity: { '@type': 'Person', name: p.display_name, alternateName: p.handle, image: p.avatar_url || undefined } }] : [];
         return html(res, pageFor(req, {
-            title: `Support ${p.display_name}`, active: 'creator', canonicalPath: `/u/${p.creator_subject}`,
-            description: p.headline || `Tip ${p.display_name} on OpenVibe.Tips: tips, goals, paid messages${p.tts_enabled ? ', text-to-speech' : ''}${p.media_requests_enabled ? ', media requests' : ''}.`,
+            title: pages.paymentsClosed() ? `${p.display_name} on OpenVibe.Tips` : `Support ${p.display_name}`, active: 'creator', canonicalPath: `/u/${p.creator_subject}`,
+            description: pages.paymentsClosed() ? `${p.display_name} on OpenVibe.Tips. Payments are off.` : p.headline || `Tip ${p.display_name} on OpenVibe.Tips: tips, goals, paid messages${p.tts_enabled ? ', text-to-speech' : ''}${p.media_requests_enabled ? ', media requests' : ''}.`,
             robots: p.page_enabled ? 'index,follow' : 'noindex,nofollow', ogImage: p.avatar_url || undefined, jsonLd,
             body: pages.creatorPage({ vibesHave: req.viewer ? await vibesOf(req) : null, profile: p, goals: list, viewer: req.viewer, csrf, idem: idem(), values, providers, error, ownerPreview: !p.page_enabled, sounds: p.sounds_enabled ? await sounds.list(db, p.creator_subject) : [], posts }),
         }), status, p.page_enabled ? {} : { 'X-Robots-Tag': 'noindex, nofollow' });

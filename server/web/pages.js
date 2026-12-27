@@ -35,7 +35,7 @@ function paymentsClosed() {
     const p = V && V.payments;
     if (p && p.open === true) return null;
     if (p && p.title && p.message) return { title: p.title, message: p.message };
-    return { title: 'Checkout is not available right now', message: 'You can still send from your Vibes balance.' };
+    return { title: 'Checkout is not available right now', message: 'Payments are off. Tips and paid messages are unavailable here.' };
 }
 /** The closed notice, where the checkout would be. Words only: nothing to press, nothing to fill in. */
 function paymentsNote(closed) {
@@ -164,6 +164,12 @@ function tipScene() {
 }
 
 function home({ creators, live = [], signedIn = false }) {
+    if (paymentsClosed()) return showcase.hero({
+        eyebrow: 'OpenVibe.Tips', title: 'Creator pages', accent: 'on OpenVibe',
+        lede: 'Payments are off. This part of OpenVibe is still being built.',
+        actions: [{ label: 'Watch live streams', href: 'https://openvibe.live/', primary: true }],
+    }) + homeSection({ id: 'creators', title: 'Creator pages', lede: '',
+        body: creators.length ? `<ul class="tp-cards">${creators.map((c) => `<li class="tp-card"><a href="/u/${esc(c.creator_subject)}">${esc(c.display_name)}</a></li>`).join('')}</ul>` : '' });
     const m = NEW_PAGE_MINIMUMS;
     const liveName = (c) => {
         const name = `<strong>${esc(c.name || (c.username ? '@' + c.username : 'Creator'))}</strong>`;
@@ -363,6 +369,11 @@ function postsAdmin({ posts = [], tiers = [], csrf, idem }) {
 }
 
 function creatorPage({ profile, goals, viewer, csrf, idem, values, providers, error, ownerPreview, sounds = [], posts = [], vibesHave = null, readOnly = false }) {
+    const closed = paymentsClosed();
+    if (closed) return `<section class="creator-head"><div><h1>${esc(profile.display_name)}</h1>
+<p>Payments are off. Tips and paid messages are unavailable here.</p>
+${paymentsNote(closed)}
+<p><a href="https://openvibe.live/u/${esc(profile.creator_subject)}">Watch on OpenVibe.Live</a></p></div></section>`;
     const active = goals.filter((g) => g.status === 'active');
     return `${ownerPreview ? '<p class="notice">Your page is switched off: only you can see it, and search engines are told not to index it. Switch it on in the <a href="/dashboard">dashboard</a>.</p>' : ''}
 <section class="creator-head">
@@ -377,6 +388,7 @@ ${readOnly ? '' : supportLinksSection(profile)}`;
 }
 
 function goalsPage({ profile, goals }) {
+    if (paymentsClosed()) return `<h1>${esc(profile.display_name)} — goals</h1><p class="notice">Payments are off. Goals are unavailable here.</p><p><a href="/u/${esc(profile.creator_subject)}">Back to creator page</a></p>`;
     return `<h1>${esc(profile.display_name)} — goals</h1>
 <p><a href="/u/${esc(profile.creator_subject)}">Back to ${esc(profile.display_name)}</a></p>
 ${goals.length ? goals.map(goalCard).join('') : kit.empty({ icon: 'flag', title: 'No goals yet', text: 'When this creator sets a goal it appears here, with what it pays for and how close it is.' })}
@@ -385,6 +397,7 @@ ${goals.length ? goals.map(goalCard).join('') : kit.empty({ icon: 'flag', title:
 
 /** openvibe.tips/u/<subject>/supporters: what the creator chose to show, as each supporter allowed. */
 function supportersPage({ profile, leaderboard, recent }) {
+    if (paymentsClosed()) return `<h1>${esc(profile.display_name)} — supporters</h1><p class="notice">Payments are off. Supporter figures are unavailable here.</p><p><a href="/u/${esc(profile.creator_subject)}">Back to creator page</a></p>`;
     const page = profile.page;
     const board = leaderboard.length
         ? `<ol class="leaderboard">${leaderboard.map((r) => `<li><span>${esc(r.name)}</span>${r.total != null ? ` <small>${V.text(r.total)} Vibes</small>` : ''}</li>`).join('')}</ol>`

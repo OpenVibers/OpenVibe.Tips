@@ -2,6 +2,7 @@
 // Empty pages on OpenVibe.Tips are the shared kit's empty state, with the next action as a kit button.
 const assert = require('assert');
 const views = require('../server/web/pages');
+views.useVibes({ text: String, input: String, step: '1', payments: { open: true } });
 
 const goals = views.goalsPage({ profile: { display_name: 'Alma', handle: 'alma', page: {} }, goals: [] });
 assert.ok(goals.includes('class="ovk-empty"'), 'no goals is a kit empty state');
