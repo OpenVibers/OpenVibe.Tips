@@ -692,8 +692,8 @@ function createWebRoutes({ domain, config, layout, userAuth, liveNow = { list: a
         const key = `form:${req.viewer.subject}:${b.idem}`;
         const funding = b.pay_with === 'checkout' ? 'checkout' : 'credit';
         try {
-            // Payments closed (Billing's /rates, read just before this): the form again with Billing's words where the
-            // checkout was, and nothing made or sent. A form opened before the close lands here too. A form already
+            // Payments closed (Billing's /rates, read just before this): the closed page with Billing's words, and
+            // nothing made or sent. A form opened before the close lands here too. A form already
             // sent is not new: its receipt, as on any retry, never a fresh form that could pay a second time.
             if (funding === 'checkout' && pages.paymentsClosed()) {
                 const prev = await interactions.replayOf(p, { supporter: req.viewer.subject, idempotencyKey: key });

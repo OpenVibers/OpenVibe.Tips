@@ -35,7 +35,12 @@ function paymentsClosed() {
     const p = V && V.payments;
     if (p && p.open === true) return null;
     if (p && p.title && p.message) return { title: p.title, message: p.message };
-    return { title: 'Checkout is not available right now', message: 'You can still send from your Vibes balance.' };
+    return { title: 'Checkout is not available right now', message: 'Payments are off for now.' };
+}
+/** Billing's own two sentences while closed, or null when it sent none (no answer, an older Billing). */
+function billingWords() {
+    const p = V && V.payments;
+    return p && p.open !== true && p.title && p.message ? { title: p.title, message: p.message } : null;
 }
 /** The closed notice, where the checkout would be. Words only: nothing to press, nothing to fill in. */
 function paymentsNote(closed) {
@@ -369,8 +374,10 @@ function postsAdmin({ posts = [], tiers = [], csrf, idem }) {
 }
 
 function creatorPage({ profile, goals, viewer, csrf, idem, values, providers, error, ownerPreview, sounds = [], posts = [], vibesHave = null, readOnly = false }) {
+    // Closed (the owner, 12-26: no page asks for money): the plain status, and Billing's own words when it sent them.
     if (paymentsClosed()) return `<section class="creator-head"><div><h1>${esc(profile.display_name)}</h1>
 <p class="notice">Payments are off. Tips and paid messages are unavailable here.</p>
+${billingWords() ? paymentsNote(billingWords()) : ''}
 <p><a href="https://openvibe.live/u/${esc(profile.creator_subject)}">Watch on OpenVibe.Live</a></p></div></section>`;
     const active = goals.filter((g) => g.status === 'active');
     return `${ownerPreview ? '<p class="notice">Your page is switched off: only you can see it, and search engines are told not to index it. Switch it on in the <a href="/dashboard">dashboard</a>.</p>' : ''}

@@ -3,6 +3,9 @@
 const assert = require('assert');
 const views = require('../server/web/pages');
 
+// Open, as Billing says: closed (or no answer yet), the goals page shows the payments status instead (payments-closed-pages).
+views.useVibes({ text: (v) => String(v), input: (v) => String(v), step: '1', payments: { open: true } });
+
 const goals = views.goalsPage({ profile: { display_name: 'Alma', handle: 'alma', page: {} }, goals: [] });
 assert.ok(goals.includes('class="ovk-empty"'), 'no goals is a kit empty state');
 assert.ok(goals.includes('No goals yet'), goals.slice(0, 200));

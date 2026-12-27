@@ -20,6 +20,20 @@ for (const [name, html] of Object.entries(closed)) {
     assert.ok(!html.includes('tip-form') && !html.includes('Start your tip page'), `${name} has no payment invitation`);
 }
 assert.ok(!closed.home.includes('maru tipped'), 'the closed home does not show sample money');
+assert.ok(!closed.creator.includes('pay-closed'), 'no words from Billing: only the plain status');
+
+// Billing's own two sentences (not its real ones: the page shows whatever Billing says) beside the plain status.
+const WORDS = { title: 'Test title from Billing', message: 'Test message from Billing.' };
+pages.useVibes({ ...money, payments: { open: false, ...WORDS } });
+const said = pages.creatorPage(args);
+assert.ok(said.includes('Payments are off') && said.includes('class="pay-closed"') && said.includes(WORDS.title) && said.includes(WORDS.message), 'the closed creator page shows Billing\'s words');
+assert.ok(!said.includes('tip-form'), 'and still no form');
+
+// No page offers the balance while closed, so the plain words do not point at it (a pending checkout's receipt).
+pages.useVibes({ ...money, payments: null });
+const receipt = pages.receiptPage({ i: { id: 'tip_1', kind: 'tip', amount: 10, privacy: {}, funding: 'checkout', checkout: { url: 'https://pay.example/x' }, payment: { state: 'pending' }, delivery: { state: 'awaiting_payment' } }, profile, as: 'supporter' });
+assert.ok(receipt.includes('Checkout is not available right now') && !receipt.includes('Continue to checkout'), 'the receipt: plain words, no dead link');
+assert.ok(!/Vibes balance/.test(receipt), 'no invitation to send from a balance');
 
 pages.useVibes({ ...money, payments: { open: true } });
 const open = {
