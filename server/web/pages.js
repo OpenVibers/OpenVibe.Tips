@@ -35,7 +35,7 @@ function paymentsClosed() {
     const p = V && V.payments;
     if (p && p.open === true) return null;
     if (p && p.title && p.message) return { title: p.title, message: p.message };
-    return { title: 'Checkout is not available right now', message: 'You can still send from your Vibes balance.' };
+    return { title: 'Checkout is not available right now', message: 'Payments are off. Tips and paid messages are unavailable here.' };
 }
 /** The closed notice, where the checkout would be. Words only: nothing to press, nothing to fill in. */
 function paymentsNote(closed) {
@@ -369,8 +369,10 @@ function postsAdmin({ posts = [], tiers = [], csrf, idem }) {
 }
 
 function creatorPage({ profile, goals, viewer, csrf, idem, values, providers, error, ownerPreview, sounds = [], posts = [], vibesHave = null, readOnly = false }) {
-    if (paymentsClosed()) return `<section class="creator-head"><div><h1>${esc(profile.display_name)}</h1>
-<p class="notice">Payments are off. Tips and paid messages are unavailable here.</p>
+    const closed = paymentsClosed();
+    if (closed) return `<section class="creator-head"><div><h1>${esc(profile.display_name)}</h1>
+<p>Payments are off. Tips and paid messages are unavailable here.</p>
+${paymentsNote(closed)}
 <p><a href="https://openvibe.live/u/${esc(profile.creator_subject)}">Watch on OpenVibe.Live</a></p></div></section>`;
     const active = goals.filter((g) => g.status === 'active');
     return `${ownerPreview ? '<p class="notice">Your page is switched off: only you can see it, and search engines are told not to index it. Switch it on in the <a href="/dashboard">dashboard</a>.</p>' : ''}
