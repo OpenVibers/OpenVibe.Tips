@@ -27,7 +27,7 @@ function createAgentPages({ domain, config, layout, liveNow = { list: async () =
             return { creator_subject: p.creator_subject, handle: p.handle, display_name: p.display_name, avatar_url: p.avatar_url, headline: p.headline, goal: goal ? { title: goal.title, percent: goal.percent } : null };
         }));
         return twin({
-            active: 'home', canonicalPath: '/', title: 'Tips, paid messages and stream alerts', description: HOME_DESCRIPTION,
+            active: 'home', canonicalPath: '/', title: pages.paymentsClosed() ? 'Creator pages on OpenVibe.Tips' : 'Tips, paid messages and stream alerts', description: pages.paymentsClosed() ? 'Creator pages on OpenVibe.Tips. Payments are off.' : HOME_DESCRIPTION,
             styles: [require('openvibe-shared/showcase').STYLESHEET], wide: true, body: pages.home({ creators, live }),
         });
     }
@@ -38,11 +38,12 @@ function createAgentPages({ domain, config, layout, liveNow = { list: async () =
 
     async function creator(p, { readOnly = false } = {}) {
         if (!p || !p.page_enabled) return null;
+        await domain.vibes.fresh();
         const list = await goals.publicGoals(db, await goals.list(db, p.creator_subject), p);
         const publicSounds = !readOnly && p.sounds_enabled ? await sounds.list(db, p.creator_subject) : [];
         return twin({
-            title: `Support ${p.display_name}`, active: 'creator', canonicalPath: `/u/${p.creator_subject}`,
-            description: p.headline || `Tip ${p.display_name} on OpenVibe.Tips: tips, goals, paid messages${p.tts_enabled ? ', text-to-speech' : ''}${p.media_requests_enabled ? ', media requests' : ''}.`,
+            title: pages.paymentsClosed() ? `${p.display_name} on OpenVibe.Tips` : `Support ${p.display_name}`, active: 'creator', canonicalPath: `/u/${p.creator_subject}`,
+            description: pages.paymentsClosed() ? `${p.display_name} on OpenVibe.Tips. Payments are off.` : p.headline || `Tip ${p.display_name} on OpenVibe.Tips: tips, goals, paid messages${p.tts_enabled ? ', text-to-speech' : ''}${p.media_requests_enabled ? ', media requests' : ''}.`,
             robots: readOnly ? 'noindex,nofollow' : 'index,follow', ogImage: p.avatar_url || undefined,
             body: pages.creatorPage({
                 profile: p, goals: list, viewer: null, csrf: '', idem: `agent-${crypto.randomBytes(12).toString('base64url')}`,
@@ -71,6 +72,7 @@ function createAgentPages({ domain, config, layout, liveNow = { list: async () =
     }
 
     async function renderPublicPage(path) {
+        await domain.vibes.fresh();
         const p = String(path || '/').replace(/\/+$/, '') || '/';
         if (p === '/') return home();
         if (p === '/updates') return updates();
