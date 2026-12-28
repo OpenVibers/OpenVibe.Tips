@@ -374,8 +374,9 @@ function postsAdmin({ posts = [], tiers = [], csrf, idem }) {
 
 function creatorPage({ profile, goals, viewer, csrf, idem, values, providers, error, ownerPreview, sounds = [], posts = [], vibesHave = null, readOnly = false }) {
     // Closed (the owner, 12-26: no page asks for money): the plain status, and Billing's own words when it sent them.
+    // A form sent from before the close and refused (a balance too low, an expired form) still says why: words only.
     if (paymentsClosed()) return `<section class="creator-head"><div><h1>${esc(profile.display_name)}</h1>
-<p class="notice">Payments are off. Tips and paid messages are unavailable here.</p>
+${errorBox(error)}<p class="notice">Payments are off. Tips and paid messages are unavailable here.</p>
 ${billingWords() ? paymentsNote(billingWords()) : ''}
 <p><a href="https://openvibe.live/u/${esc(profile.creator_subject)}">Watch on OpenVibe.Live</a></p></div></section>`;
     const active = goals.filter((g) => g.status === 'active');

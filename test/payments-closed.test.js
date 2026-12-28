@@ -157,6 +157,8 @@ const WORDS = { title: 'Test title from Billing', message: 'Test message from Bi
         const low = await send(opened, { pay_with: 'credit', amount: '99999', idem: 'form-closed-low-0001' });
         assert.strictEqual(low.status, 409);
         assert.ok(closedPage(low.text), 'the closed page, not a form to send again');
+        // The refusal is said, not swallowed by the closed page: the person must learn the tip did not go through.
+        assert.match(low.text, /class="notice error" role="alert">Your Vibes balance is too low for this\.</, 'the refusal is shown');
         assert.ok(!/Pay by checkout instead|top up/.test(low.text), 'no checkout or top-up to point at while closed');
         assert.strictEqual(await count(), n + 2, 'the refused one is kept as a failed payment, nothing more');
 
@@ -181,7 +183,10 @@ const WORDS = { title: 'Test title from Billing', message: 'Test message from Bi
                     if (open) {
                         assert.match(r.text, /That form expired\. Please send it again\./);
                         assert.match(r.text, /name="idem" value="form-/, 'a fresh form to send from');
-                    } else assert.ok(closedPage(r.text), `closed ${idem}: the closed page`);
+                    } else {
+                        assert.ok(closedPage(r.text), `closed ${idem}: the closed page`);
+                        assert.match(r.text, /class="notice error" role="alert">That form expired\./, `closed ${idem}: why nothing was sent`);
+                    }
                 }
             }
             assert.deepStrictEqual([await count(), billing.transfers().length], [n, moved], `${open}: no interaction, no transfer`);
