@@ -1,6 +1,8 @@
 'use strict';
-// Payments closed, in a real browser at 390 and 1280 px, dark and light: the creator page shows Billing's words
-// without a tip form, readable and inside the page (no sideways scroll); open, the checkout and Send come back.
+// Payments closed (12-23; no page asks for money, 12-26), in a real browser at 390 and 1280 px, dark and light: the
+// creator page shows the plain status and Billing's words instead of the tip form, readable and inside the page (no
+// sideways scroll); open, the form is back with its checkout and Send a finger's size; Billing not answering, closed with
+// the plain status only.
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -28,8 +30,9 @@ const MEASURE = `(() => {
     const sb = send ? send.getBoundingClientRect() : null;
     return JSON.stringify({
         text: note ? note.innerText.replace(/\\s+/g, ' ').trim() : null, ratio, box,
+        status: (document.querySelector('.creator-head .notice') || {}).innerText || null,
+        form: !!document.querySelector('.tip-form'),
         checkout: !!document.querySelector('input[name=pay_with][value=checkout]'),
-        creditChecked: !!document.querySelector('input[name=pay_with][value=credit]:checked'),
         send: sb ? { w: sb.width, h: sb.height } : null,
         wide: document.documentElement.scrollWidth - window.innerWidth,
         mode: document.documentElement.getAttribute('data-theme-mode') || 'dark',
@@ -60,8 +63,7 @@ const MEASURE = `(() => {
                 fs.writeFileSync(path.join(SHOTS, `${state}-${width}-${m.mode}.png`), Buffer.from(shot.data, 'base64'));
             }
             assert.ok(m.wide <= 0, `${where}: scrolls sideways by ${m.wide}px`);
-            if (state === 'open' && width < 700) assert.ok(m.send && m.send.h >= 44, `${where}: Send is ${m.send && m.send.h}px tall`);
-            if (state !== 'open') assert.strictEqual(m.send, null, `${where}: no Send button while payments are closed`);
+            if (width < 700 && m.form) assert.ok(m.send && m.send.h >= 44, `${where}: Send is ${m.send && m.send.h}px tall`);
             seen.push(`${where}${m.ratio ? ` ${m.ratio.toFixed(1)}:1` : ''}`);
             return { m, where };
         } finally { await p.close(); }
@@ -73,18 +75,20 @@ const MEASURE = `(() => {
                 turn({ open: false, ...WORDS });
                 const closed = await look('closed', width, theme);
                 assert.strictEqual(closed.m.text, `${WORDS.title} ${WORDS.message}`, `${closed.where}: Billing's words`);
-                assert.ok(!closed.m.checkout && !closed.m.creditChecked, `${closed.where}: no payment choice`);
+                assert.ok(!closed.m.form && !closed.m.checkout && !closed.m.send, `${closed.where}: no form, no checkout, no Send`);
+                assert.strictEqual(closed.m.status, 'Payments are off. Tips and paid messages are unavailable here.', `${closed.where}: the plain status`);
                 assert.ok(closed.m.ratio >= 4.5, `${closed.where}: contrast ${closed.m.ratio}`);
                 assert.ok(closed.m.box.left >= 0 && closed.m.box.right <= width, `${closed.where}: inside the page`);
 
                 turn({ open: true });
                 const open = await look('open', width, theme);
-                assert.ok(open.m.checkout && open.m.text === null, `${open.where}: the checkout is back`);
+                assert.ok(open.m.form && open.m.checkout && open.m.text === null, `${open.where}: the form and its checkout are back`);
+                assert.ok(open.m.send, `${open.where}: Send is there`);
 
                 turn({ open: true }, { down: true });
                 const down = await look('billing-away', width, theme);
-                assert.ok(!down.m.checkout && /Checkout is not available right now/.test(down.m.text), `${down.where}: closed, plain words`);
-                assert.ok(!down.m.text.includes(WORDS.title));
+                assert.ok(!down.m.form && !down.m.checkout && /^Payments are off\./.test(down.m.status || ''), `${down.where}: closed, the plain status`);
+                assert.strictEqual(down.m.text, null, `${down.where}: no words Billing did not send`);
             }
         }
         assert.ok(seen.some((s) => / light/.test(s)), 'the light theme was painted');
