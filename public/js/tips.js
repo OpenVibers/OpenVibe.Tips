@@ -35,6 +35,22 @@
         if (amount) amount.addEventListener('input', price);
         price();
     }
-    document.addEventListener('DOMContentLoaded', wire);
-    document.addEventListener('ov:boost:load', wire);   // a swapped-in page's tip form wires the same way
+    // Payments closed: Shared's note (ov-payments-note.js) over the words the server wrote. Billing's words when the page
+    // carries them; without them, Shared's own "we can't check" note. No OVPayments (not loaded): the words stay.
+    function notes() {
+        var P = window.OVPayments;
+        if (!P) return;
+        Array.prototype.forEach.call(document.querySelectorAll('div[data-payments="closed"]'), function (box) {
+            var title = box.getAttribute('data-title');
+            var message = box.getAttribute('data-message');
+            var note = P.note(P.closed(title && message ? { open: false, title: title, message: message } : null),
+                { heading: box.getAttribute('data-heading') === 'h2' ? 'h2' : 'h3' });
+            note.setAttribute('role', 'note');
+            note.setAttribute('data-payments', 'closed');
+            box.replaceWith(note);
+        });
+    }
+    function start() { wire(); notes(); }
+    document.addEventListener('DOMContentLoaded', start);
+    document.addEventListener('ov:boost:load', start);   // a swapped-in page wires the same way
 })();
