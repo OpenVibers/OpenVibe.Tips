@@ -31,19 +31,27 @@ function useVibes(v) { if (v) V = v; }
  * server/vibes-scale.js. Null only while Billing's last answer says open; otherwise the words to show in place of a
  * checkout: Billing's own two sentences, or plain words of ours when Billing did not answer or sent none.
  */
+// Ours, when Billing did not answer or sent no words of its own.
+const OUR_WORDS = Object.freeze({ title: 'Checkout is not available right now', message: 'Payments are off for now.' });
 function paymentsClosed() {
     const p = V && V.payments;
     if (p && p.open === true) return null;
-    return billingWords() || { title: 'Checkout is not available right now', message: 'Payments are off for now.' };
+    return billingWords() || OUR_WORDS;
 }
 /** Billing's own two sentences while closed, or null when it sent none (no answer, an older Billing) or is open. */
 function billingWords() {
     const p = V && V.payments;
     return p && p.open !== true && p.title && p.message ? { title: p.title, message: p.message } : null;
 }
-/** The closed notice, where the checkout would be. Words only: nothing to press, nothing to fill in. */
-function paymentsNote(closed) {
-    return `<div class="pay-closed" role="note" data-payments="closed"><p class="pay-closed-title">${esc(closed.title)}</p><p>${esc(closed.message)}</p></div>`;
+/**
+ * The closed notice, where the checkout would be. Words only: nothing to press, nothing to fill in. With JavaScript,
+ * public/js/tips.js draws Shared's note (ov-payments-note.js, loaded by web/layout.js on a page that has this) over it:
+ * with Billing's words when they are Billing's (data-title, data-message), else Shared's "we can't check" note.
+ * `heading` is the level that fits the page around it.
+ */
+function paymentsNote(closed, heading = 'h3') {
+    const billing = closed !== OUR_WORDS ? ` data-title="${esc(closed.title)}" data-message="${esc(closed.message)}"` : '';
+    return `<div class="pay-closed" role="note" data-payments="closed" data-heading="${heading === 'h2' ? 'h2' : 'h3'}"${billing}><p class="pay-closed-title">${esc(closed.title)}</p><p>${esc(closed.message)}</p></div>`;
 }
 const when = (s) => (s ? esc(String(s).replace('T', ' ').slice(0, 16)) + ' UTC' : '');
 // The house date (the format every OpenVibe page shows a date in): a day, never a timestamp.
@@ -377,7 +385,7 @@ function creatorPage({ profile, goals, viewer, csrf, idem, values, providers, er
     // A form sent from before the close and refused (a balance too low, an expired form) still says why: words only.
     if (paymentsClosed()) return `<section class="creator-head"><div><h1>${esc(profile.display_name)}</h1>
 ${errorBox(error)}<p class="notice">Payments are off. Tips and paid messages are unavailable here.</p>
-${billingWords() ? paymentsNote(billingWords()) : ''}
+${billingWords() ? paymentsNote(billingWords(), 'h2') : ''}
 <p><a href="https://openvibe.live/u/${esc(profile.creator_subject)}">Watch on OpenVibe.Live</a></p></div></section>`;
     const active = goals.filter((g) => g.status === 'active');
     return `${ownerPreview ? '<p class="notice">Your page is switched off: only you can see it, and search engines are told not to index it. Switch it on in the <a href="/dashboard">dashboard</a>.</p>' : ''}
@@ -473,7 +481,7 @@ ${cancelled && i.payment.state === 'pending' ? '<p class="notice">Checkout was c
   ${i.payment.billing_txn_id ? `<dt>Billing reference</dt><dd><code>${esc(i.payment.billing_txn_id)}</code></dd>` : ''}
   <dt>Receipt id</dt><dd><code>${esc(i.id)}</code></dd>
 </dl>
-${checkoutOpen && closed ? paymentsNote(closed) : ''}
+${checkoutOpen && closed ? paymentsNote(closed, 'h2') : ''}
 ${checkoutOpen && !closed ? `<p><a class="btn" href="${esc(i.checkout.url)}" rel="noopener">Continue to checkout</a></p>` : ''}
 ${i.payment.state === 'pending' && i.funding === 'checkout' && !i.checkout?.url ? '<p class="notice">This checkout has no payment link yet. Nothing is charged until the payment completes.</p>' : ''}
 <p class="fine">The payment state comes from OpenVibe.Billing. Delivery is tracked separately: a delivery problem never undoes a payment.</p>`;

@@ -43,6 +43,9 @@ const NAV_LINKS = [
     { label: 'Receipts', href: '/receipts' },
 ];
 
+// A page that carries the closed payments notice (pages.paymentsNote).
+const PAY_NOTE = /data-payments="closed"/;
+
 function createLayout({ config, release }) {
     const abs = (p) => (/^https?:\/\//i.test(p) ? p : `${config.baseUrl}${p.startsWith('/') ? '' : '/'}${p}`);
 
@@ -97,6 +100,9 @@ function createLayout({ config, release }) {
                 o.uploadKit ? `<script src="${asset('js/sound-upload.js')}" defer></script>` : '',
                 `<meta name="ov-boost" content="tips@${esc(RELEASE)}">`,
                 `<script src="${ovServe.url('boost.js')}" data-main="#main" defer></script>`,
+                // Payments closed: Shared's note, drawn by tips.js over the words the page carries (pages.paymentsNote).
+                ...(PAY_NOTE.test(o.body || '') ? [`<link rel="stylesheet" href="${ovServe.url('ov-payments-note.css')}" data-ov-payments-note>`,
+                    `<script src="${ovServe.url('ov-payments-note.js')}" defer></script>`] : []),
                 `<script src="${asset('js/tips.js')}" defer></script>`,
                 // The rules that show the picked part of a pick block are written for the page, because there is one per part.
                 ...(o.inlineStyles || []).map((css) => `<style>${css}</style>`),
