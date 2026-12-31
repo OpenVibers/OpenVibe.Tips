@@ -1,9 +1,10 @@
 'use strict';
 // Payments closed (12-23; no page asks for money, 12-26), in a real browser at 390 and 1280 px, dark and light: the
 // creator page shows the plain status and Shared's payments note (openvibe-shared/ov-payments-note, #1012) with Billing's
-// words instead of the tip form, readable and inside the page (no sideways scroll), its links a finger's size; a pending
-// checkout's receipt shows the same note where its link was. Open, the form is back with its checkout and Send a finger's
-// size; Billing not answering, closed with the plain status only, and the receipt has Shared's "we can't check" note.
+// words instead of the tip form, readable and inside the page (no sideways scroll, a long link or an unbroken word
+// included), its links a finger's size; a pending checkout's receipt shows the same note where its link was. Open, the
+// form is back with its checkout and Send a finger's size; Billing not answering, closed with the plain status only, and
+// the receipt has Shared's "we can't check" note.
 // Without JavaScript the server's words stay where the note would be.
 const assert = require('assert');
 const fs = require('fs');
@@ -23,17 +24,18 @@ const MEASURE = `(() => {
     const send = document.querySelector('.tip-form button[type=submit]');
     const rgb = (c) => (c.match(/[\\d.]+/g) || []).slice(0, 3).map(Number);
     const lum = (c) => { const v = rgb(c).map((x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
-    let ratio = null; let box = null; let links = null; let heading = null;
+    let ratio = null; let box = null; let links = null; let heading = null; let spill = 0;
     if (note) {
         const a = lum(getComputedStyle(note.querySelector('p')).color); const b = lum(getComputedStyle(document.body).backgroundColor);
         ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
         const r = note.getBoundingClientRect(); box = { left: r.left, right: r.right, height: r.height };
         links = [...note.querySelectorAll('a')].map((x) => { const q = x.getBoundingClientRect(); return { text: x.innerText.trim(), h: q.height, left: q.left, right: q.right }; });
         const hd = note.querySelector('h2, h3'); heading = hd ? hd.tagName.toLowerCase() : null;
+        spill = Math.max(0, ...[...note.querySelectorAll('h2, h3, p')].map((x) => x.scrollWidth - x.clientWidth));
     }
     const sb = send ? send.getBoundingClientRect() : null;
     return JSON.stringify({
-        text: note ? [...note.querySelectorAll('h2, h3, p')].map((x) => x.innerText.trim()).join(' ') : null, ratio, box, links, heading,
+        text: note ? [...note.querySelectorAll('h2, h3, p')].map((x) => x.innerText.trim()).join(' ') : null, ratio, box, links, heading, spill,
         shared: !!(note && note.classList.contains('ov-paynote')), local: !!document.querySelector('.pay-closed'),
         off: note ? [...note.querySelectorAll('.ov-paynote-off li')].map((x) => x.innerText.trim()) : null,
         status: (document.querySelector('.creator-head .notice') || {}).innerText || null,
@@ -66,7 +68,8 @@ const UNKNOWN = 'We can’t check payments right now Nothing is for sale until w
             await p.send('Network.setCookie', { name: 'ov_token', value: token, url: t.base });
             if (theme) await p.send('Network.setCookie', { name: 'ov_theme_id', value: theme, url: t.base });
             await p.goto(`${t.base}${at}`);
-            if (js) await p.evaluate('new Promise((r) => setTimeout(r, 300))');   // no timers on a page without scripts
+            // tips.js draws the note on DOMContentLoaded: measure once the page has loaded, never after a timer (none without scripts).
+            if (js) await p.evaluate("document.readyState === 'complete' || new Promise((r) => addEventListener('load', r, { once: true }))");
             const m = JSON.parse(await p.evaluate(MEASURE));
             const where = `${state} ${width}px ${m.mode}`;
             if (SHOTS) {
@@ -75,6 +78,7 @@ const UNKNOWN = 'We can’t check payments right now Nothing is for sale until w
                 fs.writeFileSync(path.join(SHOTS, `${state}-${width}-${m.mode}.png`), Buffer.from(shot.data, 'base64'));
             }
             assert.ok(m.wide <= 0, `${where}: scrolls sideways by ${m.wide}px`);
+            assert.ok(m.spill <= 0, `${where}: the note's words run ${m.spill}px out of their line`);
             if (width < 700 && m.form) assert.ok(m.send && m.send.h >= 44, `${where}: Send is ${m.send && m.send.h}px tall`);
             for (const l of m.links || []) assert.ok(l.h >= 44 && l.left >= 0 && l.right <= width, `${where}: ${l.text} is ${l.h}px tall, ${l.left}-${l.right}`);
             seen.push(`${where}${m.ratio ? ` ${m.ratio.toFixed(1)}:1` : ''}`);
@@ -126,6 +130,15 @@ const UNKNOWN = 'We can’t check payments right now Nothing is for sale until w
             const plain = await look('no-js', 390, null, { where: at, js: false });
             assert.ok(plain.m.local && !plain.m.shared && !plain.m.link, `${plain.where} ${at}: the server's notice`);
             assert.strictEqual(plain.m.text, `${WORDS.title} ${WORDS.message}`, `${plain.where} ${at}: Billing's words`);
+        }
+        // Billing's words with a long link and an unbroken word (Tips takes up to 400 characters): they wrap inside Shared's
+        // note as they did in the server's box, so the page never scrolls sideways and no line runs out of the note.
+        const LONG = { title: `Paused:${'x'.repeat(80)}`, message: `Read https://status.openvibe.network/incidents/${'y'.repeat(340)}` };
+        turn({ open: false, ...LONG });
+        for (const at of [`/u/${alex.subject}`, `/receipts/${pending}`]) {
+            const long = await look('long-words', 390, null, { where: at });
+            assert.ok(long.m.shared && long.m.text === `${LONG.title} ${LONG.message}`, `${long.where} ${at}: Shared's note with Billing's words`);
+            assert.ok(long.m.box.left >= 0 && long.m.box.right <= 390, `${long.where} ${at}: inside the page`);
         }
         assert.ok(seen.some((s) => / light/.test(s)), 'the light theme was painted');
         console.log('payments-closed-chrome: ok\n  ' + seen.join('\n  '));
