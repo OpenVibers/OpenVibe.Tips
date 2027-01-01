@@ -47,7 +47,7 @@ const MEASURE = `(() => {
         mode: document.documentElement.getAttribute('data-theme-mode') || 'dark',
     });
 })()`;
-const UNKNOWN = 'We can’t check payments right now Nothing is for sale until we can. Try again in a few minutes.';
+const UNKNOWN = 'We can’t check payments right now Nothing can be bought until we can, so nobody is charged. Try again in a few minutes.';
 
 (async () => {
     const t = await boot();
